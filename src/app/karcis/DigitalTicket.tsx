@@ -6,6 +6,7 @@ import { Alert, Button, Card, Flex, QRCode, Spin, Typography } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { api, ApiError, unwrap, type Schemas } from "@/api/client";
+import { CheckoutNotice } from "@/components/CheckoutNotice";
 import { Note } from "@/components/Note";
 import { formatPlate, VEHICLE_LABEL, type VehicleType } from "@/lib/format";
 import { findSavedTicket, saveTicket } from "@/lib/tickets";
@@ -42,7 +43,7 @@ function statusOf(t: Ticket): Status {
   return {
     type: "success",
     title: "Karcis berlaku hari ini",
-    text: "Sampai pukul 23.59. Tunjukkan QR ini ke petugas saat masuk dan saat keluar.",
+    text: "Sampai pukul 23.59. Tunjukkan QR ini ke petugas saat masuk, dan sekali lagi saat keluar (checkout).",
   };
 }
 
@@ -175,6 +176,7 @@ export function DigitalTicket() {
           </Typography.Text>
         )}
         {areaName && <Typography.Text type="secondary">Berlaku di lokasi Park-On {areaName}</Typography.Text>}
+        {status.type !== "error" && <CheckoutNotice kind="ticket" />}
         <Flex gap={8} style={{ width: "100%" }}>
           <Button block icon={<DownloadOutlined />} onClick={download} disabled={!plate}>
             Simpan gambar

@@ -12,7 +12,7 @@ const FAQ = [
     a: "Tunjukkan QR karcis ke petugas parkir saat masuk. Saat keluar, tunjukkan QR yang sama lagi. Karcis hanya berlaku untuk plat yang tertulis dan di tanggal yang dipilih.",
   },
   {
-    q: "Kenapa harus menunjukkan QR lagi saat keluar?",
+    q: "Kenapa wajib checkout (menunjukkan QR lagi) saat keluar?",
     a: "Supaya parkir Anda tercatat selesai. Jika tidak, karcis tidak bisa dipakai lagi di lokasi lain, dan pemilik kartu ditagih lagi di lokasi parkir berikutnya.",
   },
   {

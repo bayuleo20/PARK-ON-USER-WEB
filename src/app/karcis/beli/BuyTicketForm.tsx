@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, unwrap } from "@/api/client";
 import { TrialPaymentNote, Note } from "@/components/Note";
+import { CheckoutNotice } from "@/components/CheckoutNotice";
 import { PlateInput, PlateView } from "@/components/PlateInput";
 import { cleanPlate, formatPlate, rupiah, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType } from "@/lib/format";
 import { ticketOutcomeText } from "@/lib/outcome";
@@ -356,6 +357,7 @@ export function BuyTicketForm() {
               {priceLine}
             </Flex>
           </Card>
+          <CheckoutNotice kind="ticket" />
           <Button type="primary" size="large" block loading={buy.isPending} disabled={!accepted} onClick={() => buy.mutate()}>
             {accepted ? `Plat benar, bayar ${rupiah(q.price!)}` : "Bayar"}
           </Button>
