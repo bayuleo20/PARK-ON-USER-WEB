@@ -172,6 +172,9 @@ export function BuyTicketForm() {
           <Typography.Title level={4} style={{ margin: 0 }}>
             Di mana Anda parkir?
           </Typography.Title>
+          <Typography.Text type="secondary">
+            Daftar ini hanya berisi lokasi parkir yang dikelola Park-On.
+          </Typography.Text>
           <Input
             prefix={<SearchOutlined />}
             placeholder="Ketik nama jalan atau lokasi"
@@ -292,7 +295,16 @@ export function BuyTicketForm() {
               disabledDate={(d) => d.isBefore(today, "day") || d.isAfter(today.add(MAX_DAYS_AHEAD, "day"), "day")}
             />
           )}
-          <Note style={{ marginTop: 0 }}>Karcis hanya berlaku di tanggal yang dipilih, pukul 00.00 sampai 23.59.</Note>
+          <Alert
+            type="info"
+            showIcon
+            message={
+              <>
+                Karcis hanya berlaku di <b>lokasi parkir Park-On {q?.area_name ?? location?.area_name}</b>, di tanggal yang dipilih,
+                pukul 00.00 sampai 23.59. Tidak berlaku di parkir yang bukan dikelola Park-On.
+              </>
+            }
+          />
           {quote.isFetching && !q ? <Skeleton.Input active /> : priceLine}
           {quote.isError && <Alert type="error" showIcon message={quote.error.message} />}
           <Button type="primary" size="large" block disabled={!useDate || !accepted} onClick={next}>
