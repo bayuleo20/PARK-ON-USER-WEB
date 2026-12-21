@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Form, Modal, Typography } from "antd";
+import { Alert, App, Form, Modal } from "antd";
 import { useRef } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
+import { TrialPaymentNote } from "@/components/Note";
 import { formatPlate, rupiah } from "@/lib/format";
 import { newId } from "@/lib/uuid";
 
@@ -35,6 +36,8 @@ export function TopupModal({ open, vehicle, onClose }: { open: boolean; vehicle:
       open={open}
       title={`Isi saldo ${formatPlate(vehicle.plate_no)}`}
       okText="Bayar"
+      okButtonProps={{ size: "large" }}
+      cancelButtonProps={{ size: "large" }}
       cancelText="Batal"
       confirmLoading={topup.isPending}
       onCancel={() => {
@@ -53,9 +56,7 @@ export function TopupModal({ open, vehicle, onClose }: { open: boolean; vehicle:
         <AmountField />
       </Form>
       {topup.isError && <Alert type="error" showIcon message={topup.error.message} />}
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-        Uji coba: pembayaran masih simulasi dan langsung dianggap lunas.
-      </Typography.Paragraph>
+      <TrialPaymentNote />
     </Modal>
   );
 }

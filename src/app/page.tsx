@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCardOutlined, QrcodeOutlined, WalletOutlined, PlusCircleOutlined } from "@ant-design/icons";
+import { CreditCardOutlined, RightOutlined, TagOutlined } from "@ant-design/icons";
 import { Card, Flex, Typography } from "antd";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -8,17 +8,24 @@ import { Shell } from "@/components/Shell";
 import { SavedTickets } from "@/components/SavedTickets";
 import { BRAND } from "@/lib/theme";
 
-function Item({ href, icon, title, text }: { href: string; icon: ReactNode; title: string; text: string }) {
+/** Pilihan besar di beranda: satu untuk pengunjung, satu untuk pemilik kartu. */
+function Choice({ href, icon, title, text, primary }: { href: string; icon: ReactNode; title: string; text: string; primary?: boolean }) {
   return (
     <Link href={href}>
-      <Card hoverable size="small">
-        <Flex gap={12} align="center">
-          <span style={{ fontSize: 28, color: BRAND.brand }}>{icon}</span>
-          <div>
-            <Typography.Text strong>{title}</Typography.Text>
-            <br />
-            <Typography.Text type="secondary">{text}</Typography.Text>
-          </div>
+      <Card
+        hoverable
+        style={{ background: primary ? BRAND.brand : "#fff", borderColor: primary ? BRAND.brand : BRAND.line, borderWidth: 2 }}
+        styles={{ body: { padding: 20 } }}
+      >
+        <Flex gap={16} align="center">
+          <span style={{ fontSize: 40, color: primary ? "#fff" : BRAND.brand }}>{icon}</span>
+          <Flex vertical style={{ flex: 1 }}>
+            <Typography.Text strong style={{ fontSize: 20, color: primary ? "#fff" : BRAND.ink }}>
+              {title}
+            </Typography.Text>
+            <Typography.Text style={{ color: primary ? "#fff" : BRAND.muted }}>{text}</Typography.Text>
+          </Flex>
+          <RightOutlined style={{ fontSize: 18, color: primary ? "#fff" : BRAND.brand }} />
         </Flex>
       </Card>
     </Link>
@@ -28,16 +35,26 @@ function Item({ href, icon, title, text }: { href: string; icon: ReactNode; titl
 export default function Home() {
   return (
     <Shell>
-      <Typography.Title level={3} style={{ marginTop: 0 }}>
-        Parkir lebih mudah
-      </Typography.Title>
-      <Flex vertical gap={12}>
-        <Item href="/karcis/beli" icon={<QrcodeOutlined />} title="Beli karcis harian" text="Untuk pengunjung. Bayar sekali, berlaku sehari penuh." />
-        <Item href="/saldo" icon={<WalletOutlined />} title="Cek saldo" text="Saldo parkir kendaraan berkartu Park-On." />
-        <Item href="/isi-saldo" icon={<PlusCircleOutlined />} title="Isi saldo" text="Tambah saldo parkir dengan plat dan nomor kartu." />
-        <Item href="/akun" icon={<CreditCardOutlined />} title="Akun kendaraan" text="Masuk dengan nomor HP pemilik: QR plat, kartu, dan saldo semua kendaraan." />
-      </Flex>
       <SavedTickets />
+      <Typography.Title level={3} style={{ marginTop: 0, marginBottom: 4 }}>
+        Mau parkir?
+      </Typography.Title>
+      <Typography.Paragraph type="secondary">Pilih yang sesuai dengan Anda.</Typography.Paragraph>
+      <Flex vertical gap={16}>
+        <Choice
+          primary
+          href="/karcis/beli"
+          icon={<TagOutlined />}
+          title="Saya pengunjung"
+          text="Beli karcis parkir harian. Bayar sekali, berlaku seharian."
+        />
+        <Choice
+          href="/kartu"
+          icon={<CreditCardOutlined />}
+          title={"Saya punya kartu Park\u2011On"}
+          text="Cek saldo, isi saldo, atau tampilkan QR kendaraan."
+        />
+      </Flex>
     </Shell>
   );
 }
