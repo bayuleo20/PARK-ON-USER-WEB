@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Flex, Modal, Popconfirm, QRCode, Spin, Tag, Typography } from "antd";
 import { useState } from "react";
 import { api, unwrap } from "@/api/client";
+import { CheckoutNotice } from "@/components/CheckoutNotice";
 import { Note } from "@/components/Note";
 import { formatPlate } from "@/lib/format";
 
@@ -64,9 +65,7 @@ export function PlateQRButton({ vehicleId, plateNo, active }: { vehicleId: strin
               <Typography.Title level={2} className="mono" style={{ margin: 0 }}>
                 {formatPlate(plateNo)}
               </Typography.Title>
-              <Typography.Text strong style={{ textAlign: "center" }}>
-                Tunjukkan ke petugas saat masuk dan saat keluar.
-              </Typography.Text>
+              <CheckoutNotice kind="balance" />
               <Note center>Naikkan kecerahan layar. Jangan bagikan QR ini: siapa pun yang memegangnya bisa parkir dengan saldo Anda.</Note>
             </>
           )}

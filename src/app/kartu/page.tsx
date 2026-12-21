@@ -3,6 +3,7 @@
 import { PlusCircleOutlined, QrcodeOutlined, WalletOutlined } from "@ant-design/icons";
 import { Flex } from "antd";
 import { MenuItem } from "@/components/MenuItem";
+import { CheckoutNotice } from "@/components/CheckoutNotice";
 import { Note } from "@/components/Note";
 import { Shell } from "@/components/Shell";
 
@@ -20,6 +21,9 @@ export default function CardOwnerPage() {
           text="Masuk dengan nomor HP pemilik. Bisa parkir pakai QR di HP tanpa kartu."
         />
       </Flex>
+      <div style={{ marginTop: 16 }}>
+        <CheckoutNotice kind="balance" />
+      </div>
       <Note>
         Belum punya kartu? Daftarkan kendaraan ke petugas parkir Park-On atau merchant terdaftar. Pendaftaran tidak bisa lewat web
         ini.

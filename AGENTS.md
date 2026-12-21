@@ -72,7 +72,8 @@ Pengguna web ini siapa saja: wisatawan, warga lokal, orang tua, HP murah, layar 
 - Plat selalu dikonfirmasi dengan tampilan seperti plat asli (`PlateView`) sebelum bayar, karena karcis tidak bisa diubah.
 - Halaman karcis menggambar QR langsung dari alamat tanpa menunggu server. Status diperbarui saat server menjawab.
 - Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan di bagian "Kelola", bukan di tampilan utama.
-- Bahasa awam dan sapaan "Anda". Hindari istilah teknis: "checkout" ditulis "tunjukkan QR lagi ke petugas saat keluar",
+- Bahasa awam dan sapaan "Anda". Hindari istilah teknis. "Checkout" boleh dipakai bersama penjelasannya
+  ("tunjukkan QR lagi ke petugas saat keluar"); peringatan wajib checkout memakai `CheckoutNotice`,
   "QR plat" ditulis "QR kendaraan" (nama di API tetap QR plat).
 - QR di lokasi parkir bisa mengarah ke `/karcis/beli?lokasi=<location_id>` supaya lokasi terisi otomatis.
 - Nomor WhatsApp CS dari env `NEXT_PUBLIC_PARKON_CS_WHATSAPP`, tidak ditulis di repo.
