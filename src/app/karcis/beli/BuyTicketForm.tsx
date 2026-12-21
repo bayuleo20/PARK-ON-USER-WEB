@@ -1,73 +1,129 @@
 "use client";
 
+import { ArrowLeftOutlined, CalendarOutlined, CheckCircleFilled, EnvironmentOutlined, SearchOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Card, DatePicker, Form, Input, Segmented, Select, Typography } from "antd";
+import { Alert, App, Button, Card, DatePicker, Flex, Input, Progress, Skeleton, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { useRouter } from "next/navigation";
-import { useMemo, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, unwrap } from "@/api/client";
-import { cleanPlate, rupiah, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType } from "@/lib/format";
+import { TrialPaymentNote, Note } from "@/components/Note";
+import { PlateInput, PlateView } from "@/components/PlateInput";
+import { cleanPlate, formatPlate, rupiah, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType } from "@/lib/format";
 import { ticketOutcomeText } from "@/lib/outcome";
+import { BRAND } from "@/lib/theme";
 import { saveTicket, ticketHref } from "@/lib/tickets";
 import { newId } from "@/lib/uuid";
 
-type Values = { location_id?: string; vehicle_type: VehicleType; use_date: Dayjs; plate?: string };
-
 /** Karcis bisa dibeli untuk hari ini sampai 30 hari ke depan (backend tetap memvalidasi). */
 const MAX_DAYS_AHEAD = 30;
+/** Daftar lokasi yang ditampilkan sekaligus; sisanya lewat pencarian. */
+const MAX_LOCATIONS_SHOWN = 30;
 
+const VEHICLE_ICON: Record<VehicleType, string> = { motor: "🏍️", mobil: "🚗", truk_bus: "🚌" };
+
+const STEPS = ["Lokasi", "Kendaraan", "Tanggal", "Plat nomor", "Periksa dan bayar"] as const;
+type Step = 0 | 1 | 2 | 3 | 4;
+
+type Location = { id: string; name: string; area_name: string; tenant_name: string };
+
+/** Tombol pilihan besar (lokasi, kendaraan, tanggal). */
+function Option({ selected, onClick, children }: { selected?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      style={{
+        width: "100%",
+        minHeight: 56,
+        padding: "12px 16px",
+        textAlign: "left",
+        font: "inherit",
+        color: BRAND.ink,
+        background: selected ? BRAND.brandLight : "#fff",
+        border: `2px solid ${selected ? BRAND.brand : BRAND.line}`,
+        borderRadius: 10,
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+      }}
+    >
+      <span style={{ flex: 1 }}>{children}</span>
+      {selected && <CheckCircleFilled style={{ color: BRAND.brand, fontSize: 22 }} />}
+    </button>
+  );
+}
+
+/**
+ * Beli karcis harian, satu pertanyaan per layar supaya mudah diikuti semua kalangan.
+ * Lokasi bisa terisi otomatis dari QR yang ditempel di lokasi parkir: `/karcis/beli?lokasi=<location_id>`.
+ */
 export function BuyTicketForm() {
-  const [form] = Form.useForm<Values>();
   const router = useRouter();
+  const params = useSearchParams();
   const { message } = App.useApp();
   // Kunci idempoten: kirim ulang isi yang sama (mis. jaringan putus) menghasilkan karcis yang sama.
   const pending = useRef<{ key: string; id: string } | null>(null);
 
-  const locationId = Form.useWatch("location_id", form);
-  const vehicleType = Form.useWatch("vehicle_type", form);
-  const useDate = Form.useWatch("use_date", form);
+  const [step, setStep] = useState<Step>(0);
+  const [locationId, setLocationId] = useState<string | undefined>();
+  const [vehicleType, setVehicleType] = useState<VehicleType | undefined>();
+  const [useDate, setUseDate] = useState<Dayjs | undefined>();
+  const [pickDate, setPickDate] = useState(false);
+  const [plateRaw, setPlateRaw] = useState("");
+  const [search, setSearch] = useState("");
   const date = useDate?.format("YYYY-MM-DD");
+  const plate = cleanPlate(plateRaw);
 
   const locations = useQuery({
     queryKey: ["public-locations"],
     queryFn: () => unwrap(api.GET("/v1/public/locations")),
     staleTime: 5 * 60_000,
   });
+  const items: Location[] = useMemo(() => locations.data?.items ?? [], [locations.data]);
+  const location = items.find((l) => l.id === locationId);
 
-  const options = useMemo(() => {
-    const items = locations.data?.items ?? [];
-    // Nama lokasi bisa sama di dua pengelola dalam satu daerah: tambahkan nama pengelola.
+  // Lokasi dari QR di lokasi parkir: langsung lompat ke pilihan kendaraan.
+  const fromQr = params.get("lokasi");
+  useEffect(() => {
+    if (fromQr && !locationId && items.some((l) => l.id === fromQr)) {
+      setLocationId(fromQr);
+      setStep(1);
+    }
+  }, [fromQr, items, locationId]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = q ? items.filter((l) => `${l.name} ${l.area_name} ${l.tenant_name}`.toLowerCase().includes(q)) : items;
+    return list.slice(0, MAX_LOCATIONS_SHOWN);
+  }, [items, search]);
+
+  // Nama lokasi bisa sama di dua pengelola dalam satu daerah: tambahkan nama pengelola.
+  const dupNames = useMemo(() => {
     const seen = new Map<string, number>();
     for (const l of items) seen.set(`${l.area_name}|${l.name}`, (seen.get(`${l.area_name}|${l.name}`) ?? 0) + 1);
-    const groups = new Map<string, { label: string; value: string }[]>();
-    for (const l of items) {
-      const g = groups.get(l.area_name) ?? [];
-      const dup = (seen.get(`${l.area_name}|${l.name}`) ?? 0) > 1;
-      g.push({ label: dup ? `${l.name} (${l.tenant_name})` : l.name, value: l.id });
-      groups.set(l.area_name, g);
-    }
-    return [...groups].map(([label, opts]) => ({ label, options: opts }));
-  }, [locations.data]);
+    return seen;
+  }, [items]);
+  const locationLabel = (l: Location) => ((dupNames.get(`${l.area_name}|${l.name}`) ?? 0) > 1 ? `${l.name} (${l.tenant_name})` : l.name);
 
   const quote = useQuery({
     queryKey: ["public-quote", locationId, vehicleType, date],
     queryFn: () =>
       unwrap(
         api.GET("/v1/public/tickets/quote", {
-          params: { query: { location_id: locationId!, vehicle_type: vehicleType, use_date: date! } },
+          params: { query: { location_id: locationId!, vehicle_type: vehicleType!, use_date: date! } },
         }),
       ),
     enabled: Boolean(locationId && vehicleType && date),
   });
+  const q = quote.data;
+  const accepted = q?.outcome === "accepted" && q.price !== undefined;
 
   const buy = useMutation({
-    mutationFn: async (v: Values) => {
-      const body = {
-        location_id: v.location_id!,
-        plate: cleanPlate(v.plate ?? ""),
-        vehicle_type: v.vehicle_type,
-        use_date: v.use_date.format("YYYY-MM-DD"),
-      };
+    mutationFn: async () => {
+      const body = { location_id: locationId!, plate, vehicle_type: vehicleType!, use_date: date! };
       const key = JSON.stringify(body);
       if (pending.current?.key !== key) pending.current = { key, id: newId() };
       return unwrap(api.POST("/v1/public/tickets", { body: { ...body, ticket_id: pending.current.id } }));
@@ -78,72 +134,231 @@ export function BuyTicketForm() {
         return;
       }
       pending.current = null;
-      saveTicket({ qr: r.qr, plate_no: r.plate_no ?? "", use_date: r.use_date ?? "", area_name: r.area_name });
+      saveTicket({ qr: r.qr, plate_no: r.plate_no ?? plate, use_date: r.use_date ?? date!, area_name: r.area_name, vehicle_type: vehicleType });
       router.push(ticketHref(r.qr));
     },
     onError: (e) => message.error(e.message),
   });
 
-  const q = quote.data;
-  const accepted = q?.outcome === "accepted";
+  const next = () => setStep((s) => Math.min(4, s + 1) as Step);
+  const back = () => setStep((s) => Math.max(0, s - 1) as Step);
+
+  const today = dayjs().startOf("day");
+  const tomorrow = today.add(1, "day");
+  const isToday = useDate?.isSame(today, "day");
+  const isTomorrow = useDate?.isSame(tomorrow, "day");
+
+  const priceLine = q && (
+    accepted ? (
+      <Typography.Text>
+        Harga karcis: <Typography.Text strong>{rupiah(q.price!)}</Typography.Text>
+      </Typography.Text>
+    ) : (
+      <Alert type="warning" showIcon message={ticketOutcomeText(q.outcome)} />
+    )
+  );
 
   return (
-    <Card>
-      <Form
-        form={form}
-        layout="vertical"
-        requiredMark={false}
-        initialValues={{ vehicle_type: "motor", use_date: dayjs() }}
-        onFinish={(v) => buy.mutate(v)}
-      >
-        <Form.Item name="location_id" label="Lokasi parkir" rules={[{ required: true, message: "Pilih lokasi" }]}>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="Cari nama lokasi"
-            loading={locations.isPending}
-            options={options}
-            notFoundContent={locations.isError ? locations.error.message : "Lokasi tidak ditemukan"}
+    <Flex vertical gap={16}>
+      <div>
+        <Typography.Text strong>
+          Langkah {step + 1} dari {STEPS.length}: {STEPS[step]}
+        </Typography.Text>
+        <Progress percent={((step + 1) / STEPS.length) * 100} showInfo={false} strokeColor={BRAND.brand} />
+      </div>
+
+      {step === 0 && (
+        <Flex vertical gap={12}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            Di mana Anda parkir?
+          </Typography.Title>
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder="Ketik nama jalan atau lokasi"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            allowClear
           />
-        </Form.Item>
-        <Form.Item name="vehicle_type" label="Jenis kendaraan">
-          <Segmented block options={VEHICLE_TYPES.map((t) => ({ label: VEHICLE_LABEL[t], value: t }))} />
-        </Form.Item>
-        <Form.Item name="use_date" label="Tanggal pakai" rules={[{ required: true, message: "Pilih tanggal" }]}>
-          <DatePicker
-            style={{ width: "100%" }}
-            format="dddd, D MMMM YYYY"
-            allowClear={false}
-            inputReadOnly
-            disabledDate={(d) => d.isBefore(dayjs(), "day") || d.isAfter(dayjs().add(MAX_DAYS_AHEAD, "day"), "day")}
-          />
-        </Form.Item>
-        <Form.Item
-          name="plate"
-          label="Plat nomor"
-          extra="Karcis hanya berlaku untuk plat ini. Periksa lagi sebelum membayar."
-          rules={[{ required: true, message: "Isi plat nomor" }]}
-          normalize={(v: string) => v.toUpperCase()}
+          {locations.isPending ? (
+            <Skeleton active />
+          ) : locations.isError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={locations.error.message}
+              action={<Button onClick={() => locations.refetch()}>Coba lagi</Button>}
+            />
+          ) : filtered.length === 0 ? (
+            <Typography.Text type="secondary">Lokasi tidak ditemukan. Coba kata lain, atau tanyakan nama lokasi ke petugas.</Typography.Text>
+          ) : (
+            filtered.map((l) => (
+              <Option
+                key={l.id}
+                selected={l.id === locationId}
+                onClick={() => {
+                  setLocationId(l.id);
+                  next();
+                }}
+              >
+                <Typography.Text strong style={{ display: "block" }}>
+                  <EnvironmentOutlined /> {locationLabel(l)}
+                </Typography.Text>
+                <Typography.Text type="secondary">{l.area_name}</Typography.Text>
+              </Option>
+            ))
+          )}
+        </Flex>
+      )}
+
+      {step === 1 && (
+        <Flex vertical gap={12}>
+          {location && (
+            <Typography.Text type="secondary">
+              <EnvironmentOutlined /> {locationLabel(location)}, {location.area_name}{" "}
+              <Button type="link" style={{ padding: 0, height: "auto" }} onClick={() => setStep(0)}>
+                Ganti
+              </Button>
+            </Typography.Text>
+          )}
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            Kendaraan apa?
+          </Typography.Title>
+          {VEHICLE_TYPES.map((t) => (
+            <Option
+              key={t}
+              selected={t === vehicleType}
+              onClick={() => {
+                setVehicleType(t);
+                next();
+              }}
+            >
+              <span style={{ fontSize: 28, marginRight: 12 }} aria-hidden>
+                {VEHICLE_ICON[t]}
+              </span>
+              <Typography.Text strong style={{ fontSize: 20 }}>
+                {VEHICLE_LABEL[t]}
+              </Typography.Text>
+            </Option>
+          ))}
+        </Flex>
+      )}
+
+      {step === 2 && (
+        <Flex vertical gap={12}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            Kapan dipakai?
+          </Typography.Title>
+          <Option
+            selected={isToday}
+            onClick={() => {
+              setUseDate(today);
+              setPickDate(false);
+            }}
+          >
+            <Typography.Text strong style={{ fontSize: 18 }}>
+              Hari ini
+            </Typography.Text>{" "}
+            <Typography.Text type="secondary">{today.format("dddd, D MMMM")}</Typography.Text>
+          </Option>
+          <Option
+            selected={isTomorrow}
+            onClick={() => {
+              setUseDate(tomorrow);
+              setPickDate(false);
+            }}
+          >
+            <Typography.Text strong style={{ fontSize: 18 }}>
+              Besok
+            </Typography.Text>{" "}
+            <Typography.Text type="secondary">{tomorrow.format("dddd, D MMMM")}</Typography.Text>
+          </Option>
+          <Option selected={pickDate || (!!useDate && !isToday && !isTomorrow)} onClick={() => setPickDate(true)}>
+            <Typography.Text strong style={{ fontSize: 18 }}>
+              <CalendarOutlined /> Tanggal lain
+            </Typography.Text>
+          </Option>
+          {pickDate && (
+            <DatePicker
+              open
+              style={{ width: "100%" }}
+              format="dddd, D MMMM YYYY"
+              allowClear={false}
+              inputReadOnly
+              value={useDate}
+              onChange={(d) => {
+                setUseDate(d ?? undefined);
+                setPickDate(false);
+              }}
+              disabledDate={(d) => d.isBefore(today, "day") || d.isAfter(today.add(MAX_DAYS_AHEAD, "day"), "day")}
+            />
+          )}
+          <Note style={{ marginTop: 0 }}>Karcis hanya berlaku di tanggal yang dipilih, pukul 00.00 sampai 23.59.</Note>
+          {quote.isFetching && !q ? <Skeleton.Input active /> : priceLine}
+          {quote.isError && <Alert type="error" showIcon message={quote.error.message} />}
+          <Button type="primary" size="large" block disabled={!useDate || !accepted} onClick={next}>
+            Lanjut
+          </Button>
+        </Flex>
+      )}
+
+      {step === 3 && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (plate.length >= 3) next();
+          }}
         >
-          <Input className="mono" placeholder="N 1234 AB" maxLength={12} autoComplete="off" />
-        </Form.Item>
+          <Flex vertical gap={12}>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              <label htmlFor="plate">Ketik plat nomor kendaraan</label>
+            </Typography.Title>
+            <PlateInput id="plate" value={plateRaw} onChange={setPlateRaw} autoFocus />
+            <Note style={{ marginTop: 0 }}>
+              Contoh: N 1234 AB. Karcis hanya berlaku untuk plat ini dan tidak bisa diubah setelah dibayar.
+            </Note>
+            <Button type="primary" size="large" block htmlType="submit" disabled={plate.length < 3}>
+              Lanjut
+            </Button>
+          </Flex>
+        </form>
+      )}
 
-        {quote.isError && <Alert type="error" showIcon message={quote.error.message} style={{ marginBottom: 16 }} />}
-        {q && !accepted && <Alert type="warning" showIcon message={ticketOutcomeText(q.outcome)} style={{ marginBottom: 16 }} />}
-        {accepted && q.price !== undefined && (
-          <Typography.Paragraph>
-            Harga: <Typography.Text strong>{rupiah(q.price)}</Typography.Text>
-            {q.area_name && <Typography.Text type="secondary"> · berlaku di lokasi Park-On {q.area_name}</Typography.Text>}
-          </Typography.Paragraph>
-        )}
+      {step === 4 && (
+        <Flex vertical gap={12}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            Periksa plat nomor
+          </Typography.Title>
+          <Typography.Text>Pastikan sama persis dengan plat kendaraan Anda. Salah plat, karcis ditolak petugas.</Typography.Text>
+          <PlateView plate={formatPlate(plate)} />
+          <Card size="small">
+            <Flex vertical gap={4}>
+              <Typography.Text>
+                {vehicleType && `${VEHICLE_ICON[vehicleType]} ${VEHICLE_LABEL[vehicleType]}`} ·{" "}
+                {useDate?.format("dddd, D MMMM YYYY")}
+              </Typography.Text>
+              {location && (
+                <Typography.Text type="secondary">
+                  <EnvironmentOutlined /> {locationLabel(location)}. Karcis berlaku di lokasi Park-On {q?.area_name ?? location.area_name}.
+                </Typography.Text>
+              )}
+              {priceLine}
+            </Flex>
+          </Card>
+          <Button type="primary" size="large" block loading={buy.isPending} disabled={!accepted} onClick={() => buy.mutate()}>
+            {accepted ? `Plat benar, bayar ${rupiah(q.price!)}` : "Bayar"}
+          </Button>
+          <Button size="large" block onClick={() => setStep(3)}>
+            Ubah plat
+          </Button>
+          <TrialPaymentNote />
+        </Flex>
+      )}
 
-        <Button type="primary" htmlType="submit" block size="large" loading={buy.isPending} disabled={!accepted}>
-          {accepted && q.price !== undefined ? `Bayar ${rupiah(q.price)}` : "Bayar"}
+      {step > 0 && step !== 4 && (
+        <Button type="text" icon={<ArrowLeftOutlined />} onClick={back} style={{ alignSelf: "flex-start" }}>
+          Sebelumnya
         </Button>
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-          Uji coba: pembayaran masih simulasi dan langsung dianggap lunas.
-        </Typography.Paragraph>
-      </Form>
-    </Card>
+      )}
+    </Flex>
   );
 }

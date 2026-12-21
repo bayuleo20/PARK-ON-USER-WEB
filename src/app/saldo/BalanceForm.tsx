@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Alert, Button, Card, Flex, Form, Statistic, Typography } from "antd";
 import Link from "next/link";
 import { api, unwrap } from "@/api/client";
+import { Note } from "@/components/Note";
 import { VehicleFields } from "@/components/VehicleFields";
 import { cleanPlate, formatPlate, VEHICLE_LABEL } from "@/lib/format";
 
@@ -22,7 +23,7 @@ export function BalanceForm() {
       <Card>
         <Form form={form} layout="vertical" requiredMark={false} onFinish={(v) => check.mutate(v)} onValuesChange={() => check.reset()}>
           <VehicleFields />
-          <Button type="primary" htmlType="submit" block loading={check.isPending}>
+          <Button type="primary" htmlType="submit" block size="large" loading={check.isPending}>
             Cek saldo
           </Button>
         </Form>
@@ -33,13 +34,17 @@ export function BalanceForm() {
           <Typography.Text type="secondary">
             <span className="mono">{formatPlate(r.plate_no)}</span> · {VEHICLE_LABEL[r.vehicle_type]}
           </Typography.Text>
-          <Statistic title="Saldo parkir" value={r.balance} prefix="Rp" groupSeparator="." />
-          <Link href="/isi-saldo">Isi saldo</Link>
+          <Statistic title="Saldo parkir" value={r.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
+          <Link href="/isi-saldo">
+            <Button type="primary" block size="large" style={{ marginTop: 12 }}>
+              Isi saldo
+            </Button>
+          </Link>
         </Card>
       )}
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        Punya nomor HP pemilik yang tercatat? <Link href="/masuk">Masuk</Link> untuk melihat semua kendaraan tanpa nomor kartu.
-      </Typography.Text>
+      <Note>
+        Punya nomor HP pemilik yang tercatat? <Link href="/masuk">Masuk ke akun</Link> untuk melihat semua kendaraan tanpa nomor kartu.
+      </Note>
     </Flex>
   );
 }

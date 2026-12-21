@@ -31,7 +31,7 @@ export function Account() {
       <Flex justify="space-between" align="center">
         <Typography.Text type="secondary">{formatPhone(me.data.phone)}</Typography.Text>
         <Button icon={<LogoutOutlined />} loading={leaving} onClick={logout}>
-          Keluar
+          Keluar dari akun
         </Button>
       </Flex>
       {me.data.vehicles.length === 0 ? (

@@ -1,33 +1,55 @@
 "use client";
 
-import { List, Typography } from "antd";
+import { QrcodeOutlined, RightOutlined } from "@ant-design/icons";
+import { Card, Flex, Typography } from "antd";
 import dayjs from "dayjs";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatPlate } from "@/lib/format";
-import { loadTickets, ticketHref, type SavedTicket } from "@/lib/tickets";
+import { loadTickets, ticketHref, upcomingTickets, type SavedTicket } from "@/lib/tickets";
+import { BRAND } from "@/lib/theme";
 
-/** Karcis yang pernah dibeli di browser ini. */
+function dayLabel(useDate: string): string {
+  const d = dayjs(useDate);
+  if (d.isSame(dayjs(), "day")) return "Hari ini";
+  if (d.isSame(dayjs().add(1, "day"), "day")) return "Besok";
+  return d.format("dddd, D MMMM");
+}
+
+/**
+ * Karcis yang masih bisa dipakai, yang pernah dibeli di HP ini. Ditaruh paling atas di beranda
+ * karena ini yang dicari pengunjung saat berdiri di depan petugas.
+ */
 export function SavedTickets() {
   const [items, setItems] = useState<SavedTicket[]>([]);
-  useEffect(() => setItems(loadTickets()), []);
+  useEffect(() => setItems(upcomingTickets(loadTickets(), dayjs().format("YYYY-MM-DD"))), []);
   if (!items.length) return null;
   return (
-    <div style={{ marginTop: 24 }}>
-      <Typography.Title level={5}>Karcis di HP ini</Typography.Title>
-      <List
-        bordered
-        style={{ background: "#fff" }}
-        dataSource={items}
-        renderItem={(t) => (
-          <List.Item extra={<Link href={ticketHref(t.qr)}>Buka</Link>}>
-            <List.Item.Meta
-              title={<span className="mono">{formatPlate(t.plate_no)}</span>}
-              description={`${dayjs(t.use_date).format("D MMMM YYYY")}${t.area_name ? ` · ${t.area_name}` : ""}`}
-            />
-          </List.Item>
-        )}
-      />
-    </div>
+    <Flex vertical gap={8} style={{ marginBottom: 20 }}>
+      <Typography.Title level={4} style={{ margin: 0 }}>
+        Karcis saya
+      </Typography.Title>
+      {items.map((t) => (
+        <Link key={t.qr} href={ticketHref(t.qr)}>
+          <Card size="small" style={{ borderColor: BRAND.brand, borderWidth: 2 }}>
+            <Flex align="center" gap={12}>
+              <QrcodeOutlined style={{ fontSize: 36, color: BRAND.brand }} />
+              <Flex vertical style={{ flex: 1 }}>
+                <Typography.Text strong className="mono" style={{ fontSize: 20 }}>
+                  {formatPlate(t.plate_no)}
+                </Typography.Text>
+                <Typography.Text type="secondary">
+                  {dayLabel(t.use_date)}
+                  {t.area_name ? ` · ${t.area_name}` : ""}
+                </Typography.Text>
+              </Flex>
+              <Typography.Text strong style={{ color: BRAND.brand }}>
+                Buka QR <RightOutlined />
+              </Typography.Text>
+            </Flex>
+          </Card>
+        </Link>
+      ))}
+    </Flex>
   );
 }

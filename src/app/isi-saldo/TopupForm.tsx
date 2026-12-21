@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { Alert, Button, Card, Flex, Form, Result, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Result } from "antd";
 import Link from "next/link";
 import { useRef } from "react";
 import { api, unwrap } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
+import { TrialPaymentNote } from "@/components/Note";
 import { VehicleFields } from "@/components/VehicleFields";
 import { cleanPlate, formatPlate, rupiah } from "@/lib/format";
 import { newId } from "@/lib/uuid";
@@ -44,6 +45,7 @@ export function TopupForm() {
           extra={
             <Flex vertical gap={8}>
               <Button
+                size="large"
                 onClick={() => {
                   topup.reset();
                   form.resetFields();
@@ -68,9 +70,7 @@ export function TopupForm() {
           <Button type="primary" htmlType="submit" block size="large" loading={topup.isPending}>
             Bayar
           </Button>
-          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-            Uji coba: pembayaran masih simulasi dan langsung dianggap lunas. Saldo berlaku untuk plat ini, di semua kartu dan QR plat yang terhubung.
-          </Typography.Paragraph>
+          <TrialPaymentNote extra="Saldo berlaku untuk plat ini, di semua kartu dan QR kendaraan yang terhubung." />
         </Form>
       </Card>
       {topup.isError && <Alert type="error" showIcon message={topup.error.message} />}

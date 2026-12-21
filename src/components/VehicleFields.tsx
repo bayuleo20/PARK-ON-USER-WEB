@@ -1,6 +1,8 @@
 "use client";
 
-import { Form, Input } from "antd";
+import { Collapse, Form, Input, Typography } from "antd";
+import { CardHint } from "./CardHint";
+import { PlateInput } from "./PlateInput";
 import { cleanCardSuffix } from "@/lib/format";
 
 /**
@@ -12,23 +14,52 @@ export function VehicleFields() {
     <>
       <Form.Item
         name="plate"
-        label="Plat nomor"
+        label={<Typography.Text strong>Plat nomor</Typography.Text>}
         rules={[{ required: true, message: "Isi plat nomor" }]}
-        normalize={(v: string) => v.toUpperCase()}
       >
-        <Input className="mono" placeholder="N 1234 AB" maxLength={12} autoComplete="off" />
+        <PlateInput />
       </Form.Item>
       <Form.Item
         name="card_suffix"
-        label="4 karakter terakhir nomor kartu"
-        extra="Lihat di kartu parkir Park-On kamu, atau tanya petugas saat mendaftar."
+        label={<Typography.Text strong>4 karakter terakhir nomor kartu</Typography.Text>}
         normalize={cleanCardSuffix}
         rules={[
           { required: true, message: "Isi 4 karakter terakhir nomor kartu" },
-          { pattern: /^[0-9A-F]{4}$/, message: "4 karakter: angka 0-9 atau huruf A-F" },
+          { pattern: /^[0-9A-F]{4}$/, message: "Isi 4 karakter: angka 0 sampai 9 atau huruf A sampai F" },
         ]}
+        extra={
+          <Collapse
+            ghost
+            size="small"
+            style={{ marginTop: 4 }}
+            items={[
+              {
+                key: "hint",
+                label: "Di mana nomor kartu saya?",
+                children: (
+                  <>
+                    <CardHint />
+                    <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0 }}>
+                      Isi 4 karakter paling belakang dari nomor kartu, misalnya <b className="mono">9F3A</b>. Isinya hanya angka 0
+                      sampai 9 dan huruf A sampai F. Jika tidak tahu, tanyakan ke petugas parkir, atau masuk ke akun dengan nomor HP
+                      pemilik.
+                    </Typography.Paragraph>
+                  </>
+                ),
+              },
+            ]}
+          />
+        }
       >
-        <Input className="mono" placeholder="9F3A" maxLength={4} autoComplete="off" style={{ width: 120 }} />
+        <Input
+          className="mono"
+          placeholder="9F3A"
+          maxLength={4}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          style={{ width: 160, fontSize: 24, fontWeight: 700, letterSpacing: "0.15em", textAlign: "center" }}
+        />
       </Form.Item>
     </>
   );

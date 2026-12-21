@@ -61,7 +61,21 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
 - Cek/isi saldo tanpa login: plat + 4 karakter terakhir UID kartu. Backend menjawab 404 yang sama untuk semua sebab.
 - Warna, font, dan logo: `BRAND` dan `theme` di `src/lib/theme.ts`. Teks di atas oranye memakai `ink`.
 - Komponen Ant Design dipakai di komponen client (`"use client"`); `Typography.Title` dkk. tidak jalan di server component.
-- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`.
+- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/kartu`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`, `/bantuan`.
+
+## Aturan UI untuk semua kalangan (Bayu, 2026-12-21)
+
+Pengguna web ini siapa saja: wisatawan, warga lokal, orang tua, HP murah, layar silau, sinyal lemah di lokasi parkir.
+
+- Huruf minimal 16 px, catatan minimal 14 px (`Note`, `SMALL_TEXT`). Tombol dan isian minimal 48 px. Jangan `fontSize: 12`.
+- Satu pertanyaan per layar untuk alur panjang (beli karcis). Pilihan berupa tombol besar, bukan dropdown atau kalender kecil.
+- Plat selalu dikonfirmasi dengan tampilan seperti plat asli (`PlateView`) sebelum bayar, karena karcis tidak bisa diubah.
+- Halaman karcis menggambar QR langsung dari alamat tanpa menunggu server. Status diperbarui saat server menjawab.
+- Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan di bagian "Kelola", bukan di tampilan utama.
+- Bahasa awam dan sapaan "Anda". Hindari istilah teknis: "checkout" ditulis "tunjukkan QR lagi ke petugas saat keluar",
+  "QR plat" ditulis "QR kendaraan" (nama di API tetap QR plat).
+- QR di lokasi parkir bisa mengarah ke `/karcis/beli?lokasi=<location_id>` supaya lokasi terisi otomatis.
+- Nomor WhatsApp CS dari env `NEXT_PUBLIC_PARKON_CS_WHATSAPP`, tidak ditulis di repo.
 
 ## Perintah
 
