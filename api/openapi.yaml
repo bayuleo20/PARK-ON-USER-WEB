@@ -1,0 +1,1878 @@
+openapi: 3.1.0
+info:
+  title: Park-On Backend API
+  version: 0.14.0
+  description: |
+    Kontrak API backend Park-On (in-house). Spec ini sumber kebenaran: client Flutter
+    (app jukir) dan Next.js (web admin) digenerate dari sini, dan handler Go mengikutinya.
+
+    Tiga kelompok:
+    - `/v1/field` untuk HP jukir: token perangkat + penempatan aktif + presensi.
+    - `/v1/auth` login web admin, refresh, logout.
+    - `/v1/admin` untuk web admin: peran tenant.
+    - `/v1/public` untuk web pengguna tanpa login: karcis digital, beli karcis, cek saldo, top up (dummy).
+    - `/v1/user` untuk aplikasi dan web pengguna dengan login OTP nomor HP (OTP masih dummy): kendaraan milik
+      nomor HP itu, saldo, kartu, QR plat, blokir, top up.
+
+    Setiap perintah dari HP membawa `client_txn_id` (UUIDv7 dibuat di HP). Mengirim ulang
+    perintah dengan `client_txn_id` yang sama selalu mengembalikan balasan yang sama,
+    tanpa memproses dua kali.
+
+    Tenant yang ditangguhkan: login dan refresh dibalas 403 `tenant_suspended`; semua endpoint
+    bertoken dibalas 401 `tenant_suspended`. App jukir menyimpan antrian offline (bukan menandainya
+    gagal) dan mengirimnya setelah petugas bisa login lagi.
+
+    Aturan MVP (S2, keputusan 2026-12-08):
+    - Kendaraan, kartu, dan saldo berlaku di semua tenant dan pemda (satu saldo per plat).
+    - Saldo tidak boleh minus. Saldo dipotong saat Tap In.
+    - Tap kartu dan daftar kendaraan hanya saat online: perintah dengan `occurred_at`
+      lebih dari 5 menit lalu ditolak dengan outcome `offline_not_allowed`.
+    - Jukir tidak menerima tunai (keputusan 2026-12-10). Tunai hanya di merchant terdaftar.
+    - Daftar kendaraan dan tap hanya dari petugas yang sedang bertugas di `location_id` itu. Selain
+      itu outcome `not_clocked_in`, `clocked_in_elsewhere`, atau `attendance_expired` (presensi
+      terbuka lebih dari 24 jam: clock-out lalu clock-in lagi).
+    - Periode (default hari kalender) berlaku di lokasi dengan tenant DAN area (pemda) yang sama.
+servers:
+  - url: http://localhost:8080
+    description: Backend lokal
+tags:
+  - name: health
+  - name: auth
+  - name: admin
+  - name: field
+  - name: public
+  - name: user
+security:
+  - deviceToken: []
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      summary: Proses hidup
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string }
+  /readyz:
+    get:
+      tags: [health]
+      summary: Database terjangkau
+      security: []
+      responses:
+        "200": { description: Siap }
+        "503":
+          description: Database tidak terjangkau
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/field/vehicles:
+    post:
+      tags: [field]
+      summary: Daftarkan kendaraan + kartu + saldo awal (dibayar non-tunai)
+      description: |
+        Petugas menginput dan memvalidasi plat, menempelkan kartu baru. Pengguna membayar non-tunai
+        sebesar harga kartu + saldo awal (pengaturan tenant: `card_price` default Rp10.000,
+        `min_initial_topup` default Rp50.000). Wajib online.
+        Payment gateway belum dipilih: di dev pembayaran dummy langsung lunas; jika penyedia belum
+        diatur, outcome `payment_unavailable`.
+        Kartu yang belum pernah tercatat otomatis didaftarkan sebagai kartu terbitan tenant ini.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterVehicleRequest" }
+      responses:
+        "200":
+          description: Diproses; hasil ada di `outcome`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterVehicleResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "Format plat atau UID kartu tidak valid (`invalid_plate`, `invalid_card_uid`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/field/cards:
+    post:
+      tags: [field]
+      summary: Kartu RFID tambahan untuk plat yang sudah terdaftar (non-tunai, wajib online)
+      description: |
+        Satu plat boleh punya beberapa kartu aktif, maksimal 3 (keputusan 2026-12-21). Saldo tetap satu per plat.
+        Pengguna membayar harga kartu (`card_price` tenant). Outcome `card_limit_reached` jika sudah 3 kartu aktif,
+        `vehicle_not_found` jika plat belum terdaftar.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, location_id, plate, card_uid, occurred_at]
+              properties:
+                client_txn_id: { type: string, format: uuid }
+                location_id: { type: string, format: uuid }
+                plate: { type: string, example: N 1234 AB }
+                card_uid: { type: string }
+                occurred_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Diproses; hasil ada di `outcome`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome, replayed]
+                properties:
+                  outcome:
+                    type: string
+                    enum: [accepted, card_limit_reached, vehicle_not_found, card_unavailable, location_inactive, payment_unavailable,
+                           offline_not_allowed, not_clocked_in, clocked_in_elsewhere, attendance_expired]
+                  replayed: { type: boolean }
+                  plate_no: { type: string }
+                  card_id: { type: string, format: uuid }
+                  active_cards: { type: integer, description: Jumlah kartu aktif termasuk kartu ini }
+                  max_cards: { type: integer, example: 3 }
+                  card_price: { type: integer, format: int64 }
+                  payment_provider: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { description: "`invalid_plate` atau `invalid_card_uid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/topups:
+    post:
+      tags: [field]
+      deprecated: true
+      summary: Dihapus, selalu 410 (jukir tidak menerima tunai)
+      description: Top up dilakukan di merchant terdaftar (tunai) atau aplikasi pengguna (non-tunai).
+      responses:
+        "410": { description: "`cash_not_accepted`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/taps:
+    post:
+      tags: [field]
+      summary: Tap In / Tap Out kartu RFID atau QR plat (wajib online)
+      description: |
+        Kartu RFID dan QR plat (`PV1.`) menunjuk ke saldo plat yang sama dan diproses sama. QR plat ditolak
+        `vehicle_qr_invalid` jika bukan buatan server atau versinya sudah diganti, dan `vehicle_qr_blocked` jika
+        diblokir pemilik. Petugas tetap mencocokkan plat yang tampil dengan kendaraan.
+
+        Tap In: jika plat masih punya periode aktif di tenant + area lokasi ini, sesi dibuka tanpa
+        potongan. Jika tidak, saldo dipotong sesuai tarif lokasi (flat atau periode, momen potong
+        `tap_in`); skema periode sekaligus membuka periode baru. Saldo kurang = ditolak.
+
+        Checkout wajib. Jika plat masih punya sesi terbuka hari ini di lokasi lain (tenant yang sama),
+        sesi itu ditutup `not_checked_out`, periodenya hangus, dan Tap In ini ditagih lagi
+        (`period_forfeited`). Jika sesinya terbuka di lokasi yang sama: `session_already_open`, tanpa potongan.
+        Tap In yang ditolak (mis. saldo kurang) tidak mengubah sesi atau periode lama.
+
+        Tap Out menutup sesi, hanya di lokasi kendaraan masuk (`wrong_location` jika di lokasi lain).
+        Sesi yang masih terbuka saat ganti hari (zona waktu tenant) ditutup otomatis pukul 23.59 tanpa
+        tagihan tambahan; Tap Out sesudahnya dibalas `session_auto_closed`. Jika add-on toleransi putar balik aktif untuk tenant + area itu dan
+        Tap Out masih dalam masa toleransi, potongan dikembalikan dan periode yang dibuka sesi itu dibatalkan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TapRequest" }
+      responses:
+        "200":
+          description: |
+            Diproses. Hasil ada di `outcome`. Penolakan bisnis tetap 200 supaya app jukir tidak mengulang perintah.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TapResult" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/field/cash-parkings:
+    post:
+      tags: [field]
+      deprecated: true
+      summary: Dihapus, selalu 410 (jukir tidak menerima tunai)
+      description: Parkir tunai lewat jukir tidak ada lagi.
+      responses:
+        "410": { description: "`cash_not_accepted`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/tickets/quote:
+    get:
+      tags: [field]
+      summary: Harga karcis wisatawan untuk lokasi, jenis kendaraan, dan tanggal pemakaian
+      parameters:
+        - { name: location_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: vehicle_type, in: query, required: true, schema: { $ref: "#/components/schemas/VehicleType" } }
+        - { name: use_date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: "`outcome` = accepted jika karcis bisa dijual"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome, use_date]
+                properties:
+                  outcome: { type: string, enum: [accepted, location_inactive, location_no_area, tariff_not_configured, tariff_unsupported] }
+                  price: { type: integer, format: int64 }
+                  area_name: { type: string, example: Kabupaten Malang }
+                  use_date: { type: string, format: date }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { description: "`invalid_use_date`: di luar rentang yang boleh dipilih", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/tickets:
+    post:
+      tags: [field]
+      summary: Jual karcis wisatawan (non-tunai, wajib online)
+      description: |
+        Pembeli memilih tanggal pemakaian. Harga = tarif periode hari kalender di lokasi ini yang berlaku pada
+        tanggal itu. Karcis berlaku hanya di hari itu (zona waktu tenant), di semua lokasi dengan tenant dan area
+        (pemda) yang sama, dan wajib checkout. Plat tidak didaftarkan sebagai kendaraan bersaldo.
+
+        `qr` adalah isi QR yang ditampilkan atau dicetak. Tidak ada endpoint untuk memintanya lagi;
+        mengirim ulang perintah yang sama mengembalikan karcis yang sama.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, ticket_id, location_id, plate, vehicle_type, use_date, occurred_at]
+              properties:
+                client_txn_id: { type: string, format: uuid }
+                ticket_id: { type: string, format: uuid, description: UUIDv7 dibuat di HP }
+                location_id: { type: string, format: uuid }
+                plate: { type: string, example: N 1234 AB }
+                vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+                use_date: { type: string, format: date, description: Hari ini sampai `ticket_max_advance_days` tenant (default 30) }
+                occurred_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Diproses; hasil ada di `outcome`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIssueResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { description: "`invalid_plate` atau `invalid_use_date`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/parking-active:
+    get:
+      tags: [field]
+      summary: Kendaraan yang sedang parkir di lokasi tugas petugas (paling lama dulu)
+      parameters:
+        - { name: location_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ActiveSessions" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { description: "Petugas tidak sedang bertugas di lokasi itu (`not_clocked_in`, `clocked_in_elsewhere`, `attendance_expired`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/plate-status:
+    get:
+      tags: [field]
+      summary: Sesi terbuka satu plat hari ini, sebelum petugas menekan Masuk atau Keluar
+      description: |
+        Dipakai app jukir setelah kartu ditempel (plat dari `/v1/field/cards/{uid}`) atau karcis dipindai
+        (plat dari isi QR). `open_session.here = true` berarti tap berikutnya adalah Tap Out. Sesi terbuka
+        di lokasi lain berarti kendaraan belum checkout di sana: Tap In di sini menghanguskan periode itu
+        dan ditagih lagi (`period_forfeited`), atau karcisnya ditolak (`ticket_not_checked_out`).
+        Hanya membaca. Sesi yang dimulai sebelum hari ini (zona waktu tenant) tidak dihitung, karena
+        ditutup otomatis tanpa tagihan.
+      parameters:
+        - { name: location_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: plate, in: query, required: true, schema: { type: string, example: "N 1234 AB" } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PlateStatus" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { description: "Petugas tidak sedang bertugas di lokasi itu (`not_clocked_in`, `clocked_in_elsewhere`, `attendance_expired`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/cards/{uid}:
+    get:
+      tags: [field]
+      summary: Cek kartu dan saldo (untuk ditunjukkan petugas ke pengguna)
+      parameters:
+        - { name: uid, in: path, required: true, schema: { type: string, pattern: "^[0-9A-Fa-f]{8,20}$" } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CardInfo" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Login web admin (email atau nomor HP)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, example: admin@contoh.id }
+                password: { type: string }
+                tenant_slug: { type: string, description: Wajib jika akun memegang beberapa tenant }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "Tidak punya akses admin (`no_admin_access`) atau tenant ditangguhkan", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Akun memegang beberapa tenant (`tenant_required`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "423": { description: "Terkunci 15 menit setelah 5 kali salah (`account_locked`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: "Terlalu banyak login bersamaan (`login_busy`), coba lagi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Tukar refresh token (rotasi; token lama langsung tidak berlaku)
+      description: |
+        Token lama yang dipakai lagi dibalas 401. Jika lebih dari 30 detik setelah rotasi, token itu
+        dianggap bocor dan semua token dari login yang sama dicabut (harus login ulang).
+        Penolakan 403 tidak menghabiskan refresh token.
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/RefreshToken" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "Akun, pegawai, atau akses tidak aktif, atau tenant ditangguhkan (`tenant_suspended`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Cabut refresh token
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/RefreshToken" }
+      responses:
+        "204": { description: Dicabut }
+
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      summary: Isi token akses saat ini
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: Klaim token, content: { application/json: { schema: { $ref: "#/components/schemas/Claims" } } } }
+
+  /v1/field/devices/enroll:
+    post:
+      tags: [field]
+      summary: "Usang: aktivasi HP dengan kode enrollment (app versi lama). App baru langsung /v1/field/login"
+      deprecated: true
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enrollment_code, public_key]
+              properties:
+                enrollment_code: { type: string, example: K7Q2-M9XT-4H }
+                public_key: { type: string, description: Kunci publik Ed25519 32 byte, base64 standar }
+      responses:
+        "200":
+          description: Perangkat aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id: { type: string, format: uuid }
+                  tenant_id: { type: string, format: uuid }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/field/login:
+    post:
+      tags: [field]
+      summary: Login jukir; HP didaftarkan otomatis, satu HP aktif per jukir
+      description: |
+        Tanpa kode enrollment (keputusan 2026-12-21). Tenant diambil dari keanggotaan jukir.
+        - `device_id` dipakai lagi bila masih aktif dan milik jukir ini (atau HP lama hasil kode
+          enrollment yang belum punya pemilik).
+        - Selain itu dibuat HP baru dari `public_key`; `device_id` baru ada di `Tokens.device_id`.
+        - HP aktif lain milik jukir ini dicabut (`revoke_reason = replaced`). Refresh di HP lama
+          dibalas 401 `device_not_active` "akun ini sudah login di HP lain".
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password]
+              properties:
+                device_id: { type: string, format: uuid, description: Dari login sebelumnya di HP ini; kosong saat pertama }
+                phone: { type: string, example: "+6281234567890" }
+                password: { type: string }
+                public_key: { type: string, description: "Kunci publik Ed25519 HP ini (32 byte, base64 standar). Wajib bila `device_id` kosong atau tidak bisa dipakai lagi (`public_key_required`)" }
+                device_label: { type: string, maxLength: 80, description: "Nama HP untuk halaman Perangkat, mis. Samsung SM-A155F" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { description: "Password salah (`invalid_credentials`), atau `device_id` tidak bisa dipakai dan `public_key` tidak dikirim (`device_not_active`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "`not_field_staff`, `employee_inactive`, `tenant_suspended`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Akun jukir terdaftar di beberapa tenant (`multiple_tenants`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`public_key_required`, `invalid_public_key`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "423": { description: "Terkunci 15 menit setelah 5 kali salah (`account_locked`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: "Terlalu banyak login bersamaan (`login_busy`), coba lagi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/field/me:
+    get:
+      tags: [field]
+      summary: Profil jukir, penempatan hari ini, presensi yang masih terbuka
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  employee: { $ref: "#/components/schemas/Employee" }
+                  date: { type: string, format: date, description: Hari ini di zona waktu tenant }
+                  placements:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Placement"
+                        - type: object
+                          properties:
+                            location: { $ref: "#/components/schemas/Location" }
+                  open_attendance:
+                    type: [object, "null"]
+                    properties:
+                      id: { type: string, format: uuid }
+                      location_id: { type: string, format: uuid }
+                      clock_in_at: { type: string, format: date-time }
+
+  /v1/field/attendance:
+    post:
+      tags: [field]
+      summary: Clock-in / clock-out dengan validasi radius GPS (idempoten per client_txn_id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, action, lat, lng, occurred_at]
+              properties:
+                client_txn_id: { type: string, format: uuid, description: "Juga menjadi ID presensi saat clock_in" }
+                action: { type: string, enum: [clock_in, clock_out] }
+                location_id: { type: string, format: uuid, description: Wajib untuk clock_in }
+                lat: { type: number }
+                lng: { type: number }
+                occurred_at: { type: string, format: date-time, description: "Maks 5 menit di masa depan, maks 7 hari lalu" }
+      responses:
+        "200":
+          description: |
+            Diproses. Penolakan bisnis tetap 200 dengan `outcome`. Clock-out di luar radius
+            diterima tetapi dicatat. `replayed: true` jika perintah yang sama dikirim ulang.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  outcome:
+                    type: string
+                    enum: [accepted, outside_radius, no_placement, already_clocked_in, not_clocked_in, location_inactive, location_no_coordinates]
+                  attendance_id: { type: string, format: uuid }
+                  distance_m: { type: integer }
+                  radius_m: { type: integer }
+                  within_radius: { type: boolean }
+                  replayed: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/devices:
+    get:
+      tags: [admin]
+      summary: Daftar perangkat jukir (tenant_admin, ops_admin)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DeviceList" } } } }
+    post:
+      tags: [admin]
+      summary: "Usang: daftarkan HP dengan kode enrollment (untuk app versi lama). HP baru kini terdaftar saat jukir login"
+      deprecated: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label], properties: { label: { type: string, maxLength: 80 } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
+
+  /v1/admin/devices/{id}/revoke:
+    post:
+      tags: [admin]
+      summary: Cabut perangkat beserta semua refresh token-nya (HP hilang). Jukir bisa login lagi dengan password; untuk memblokir jukir, nonaktifkan pegawainya
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "204": { description: Dicabut }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/area-groups:
+    get:
+      tags: [admin]
+      summary: Daftar grup area
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AreaGroup" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Buat grup area (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AreaGroup" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/AreaGroup" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/locations:
+    get:
+      tags: [admin]
+      summary: Daftar lokasi / titik parkir
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Location" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Buat lokasi (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Location" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Location" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/locations/{id}:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [admin]
+      summary: Detail lokasi
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Location" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [admin]
+      summary: Ganti isi lokasi (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Location" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Location" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/areas:
+    get:
+      tags: [admin]
+      summary: Master area (pemda), dipilih untuk setiap lokasi. Dikelola tim platform.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Area" } } } } } } }
+
+  /v1/admin/vehicles:
+    get:
+      tags: [admin]
+      summary: Kendaraan yang didaftarkan petugas tenant ini, beserta kartu dan saldo
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RegisteredVehicle" } } } } } } }
+
+  /v1/admin/cards/{uid}/block:
+    post:
+      tags: [admin]
+      summary: Blokir kartu hilang (tenant_admin, ops_admin; hanya kartu terbitan tenant ini)
+      parameters:
+        - { name: uid, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 200 } } }
+      responses:
+        "204": { description: Diblokir }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/cash-summary:
+    get:
+      tags: [admin]
+      deprecated: true
+      summary: Riwayat uang tunai jukir pada satu tanggal (usang; jukir tidak lagi menerima tunai)
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/CashSummaryRow" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/public/tickets/view:
+    post:
+      tags: [public]
+      summary: Karcis digital untuk pemegang QR (tanpa login)
+      description: |
+        Dipakai halaman karcis digital di web. Token bertanda tangan di dalam QR adalah buktinya.
+        POST, bukan GET, supaya token tidak tercatat di log sebagai URL.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qr]
+              properties:
+                qr: { type: string, maxLength: 400, description: Isi QR atau token saja }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DigitalTicket" } } } }
+        "404": { description: "`ticket_invalid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/public/locations:
+    get:
+      tags: [public]
+      summary: Lokasi yang menjual karcis (web pengguna, tanpa login)
+      description: Lokasi aktif yang sudah punya area (pemda), di tenant yang tidak ditangguhkan.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, tenant_id, tenant_name, name, kind, area_id, area_name]
+                      properties:
+                        id: { type: string, format: uuid }
+                        tenant_id: { type: string, format: uuid }
+                        tenant_name: { type: string }
+                        name: { type: string }
+                        kind: { type: string, enum: [tju, kantong, gedung] }
+                        area_id: { type: string, format: uuid }
+                        area_name: { type: string, example: Kabupaten Malang }
+                        lat: { type: [number, "null"] }
+                        lng: { type: [number, "null"] }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/public/tickets/quote:
+    get:
+      tags: [public]
+      summary: Harga karcis wisatawan (web pengguna, tanpa login)
+      description: Sama dengan `GET /v1/field/tickets/quote`, tenant diambil dari lokasi.
+      security: []
+      parameters:
+        - { name: location_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: vehicle_type, in: query, required: true, schema: { $ref: "#/components/schemas/VehicleType" } }
+        - { name: use_date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: "`outcome` = accepted jika karcis bisa dijual"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome, use_date]
+                properties:
+                  outcome: { type: string, enum: [accepted, location_inactive, location_no_area, tariff_not_configured, tariff_unsupported] }
+                  price: { type: integer, format: int64 }
+                  area_name: { type: string }
+                  use_date: { type: string, format: date }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { description: "`location_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_use_date`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/public/tickets:
+    post:
+      tags: [public]
+      summary: Beli karcis wisatawan di web pengguna (tanpa login, pembayaran dummy)
+      description: |
+        Plat diketik sendiri oleh pembeli; salah ketik tanggung jawab pengguna. Aturan harga dan masa berlaku sama
+        dengan `POST /v1/field/tickets`. Karcis dicatat dengan `channel = web`, tanpa petugas.
+
+        `ticket_id` dibuat browser dan sekaligus kunci idempoten: mengirim ulang isi yang sama mengembalikan karcis
+        yang sama (`replayed = true`, QR sama). `ticket_id` yang sama dengan isi berbeda ditolak 409.
+        Selama payment gateway belum dipilih, hanya jalan dengan `PARKON_PAYMENT_PROVIDER=dummy`
+        (selain itu `outcome = payment_unavailable`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket_id, location_id, plate, vehicle_type, use_date]
+              properties:
+                ticket_id: { type: string, format: uuid }
+                location_id: { type: string, format: uuid }
+                plate: { type: string, example: N 1234 AB }
+                vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+                use_date: { type: string, format: date }
+      responses:
+        "200":
+          description: Diproses; hasil ada di `outcome`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIssueResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { description: "`location_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`ticket_id_taken`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate` atau `invalid_use_date`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/public/balance:
+    post:
+      tags: [public]
+      summary: Cek saldo voucher (tanpa login)
+      description: |
+        Saldo melekat per plat (keputusan 2026-12-21). Pengguna membuktikan pemilikan dengan plat + 4 karakter
+        terakhir UID kartu yang aktif. Dibatasi 10 permintaan per menit per IP. Tidak ada riwayat di jalur ini.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicVehicle" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plate_no, vehicle_type, balance]
+                properties:
+                  plate_no: { type: string, example: N1234AB }
+                  vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+                  balance: { type: integer, format: int64 }
+        "404": { description: "`vehicle_not_found`: plat atau nomor kartu tidak cocok (pesan sama untuk semua sebab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate` atau `invalid_card_suffix`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/public/topups:
+    post:
+      tags: [public]
+      summary: Beli voucher (top up saldo) tanpa login, pembayaran dummy
+      description: |
+        Nominal 10.000 sampai 2.000.000 (minimum masih asumsi). Pembayaran dan ledger dicatat di tenant tempat
+        kendaraan didaftarkan. Hanya jalan dengan `PARKON_PAYMENT_PROVIDER=dummy`; gateway sungguhan nanti membuat
+        pembayaran pending dan menambah saldo dari webhook. `client_txn_id` dibuat browser; kirim ulang = balasan sama.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/PublicVehicle" }
+                - type: object
+                  required: [client_txn_id, amount]
+                  properties:
+                    client_txn_id: { type: string, format: uuid }
+                    amount: { type: integer, format: int64, minimum: 10000, maximum: 2000000 }
+      responses:
+        "200":
+          description: Lunas (dummy)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, replayed, plate_no, amount, balance, payment_provider]
+                properties:
+                  payment_id: { type: string, format: uuid }
+                  replayed: { type: boolean }
+                  plate_no: { type: string }
+                  amount: { type: integer, format: int64 }
+                  balance: { type: integer, format: int64, description: Saldo setelah top up }
+                  payment_provider: { type: string, example: dummy }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`payment_unavailable` atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate`, `invalid_card_suffix`, atau `invalid_amount`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/user/otp/request:
+    post:
+      tags: [user]
+      summary: Kirim kode OTP login ke nomor HP
+      description: |
+        Kode 6 digit, berlaku 10 menit, maksimal 3 kiriman per 10 menit per nomor (429 `otp_too_many`).
+        Penyedia SMS/WhatsApp belum dipilih: dengan `PARKON_OTP_PROVIDER=dummy` (dilarang di production) kode
+        dikembalikan di `dev_code`. Server tanpa penyedia atau tanpa `PARKON_DATA_KEY`: 409 `login_unavailable`.
+        Nomor yang belum punya akun tetap dilayani; akun dibuat saat verifikasi.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, example: "081234567890" }
+      responses:
+        "200":
+          description: Kode dikirim
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_in]
+                properties:
+                  expires_in: { type: integer, example: 600 }
+                  dev_code: { type: string, description: Hanya penyedia dummy }
+        "409": { description: "`login_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_phone`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { description: "`otp_too_many` atau batas per IP", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/otp/verify:
+    post:
+      tags: [user]
+      summary: Tukar kode OTP dengan token pengguna
+      description: Maksimal 5 percobaan per kode (429 `otp_locked`). Kode sekali pakai.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { description: "`otp_invalid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "`account_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { description: "`otp_locked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/refresh:
+    post:
+      tags: [user]
+      summary: Rotasi refresh token pengguna
+      description: Refresh token yang sudah dirotasi lalu dipakai lagi (lewat 30 detik) mencabut seluruh rangkaiannya.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { description: "`refresh_invalid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/logout:
+    post:
+      tags: [user]
+      summary: Cabut rangkaian refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "204": { description: Dicabut }
+
+  /v1/user/me:
+    get:
+      tags: [user]
+      summary: Nomor HP (disamarkan) dan kendaraan milik nomor itu
+      description: Kendaraan = plat yang didaftarkan di jukir/merchant dengan `owner_phone` sama. Saldo per plat.
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone, vehicles]
+                properties:
+                  phone: { type: string, example: "+62813****7890" }
+                  vehicles:
+                    type: array
+                    items: { $ref: "#/components/schemas/OwnedVehicle" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "`account_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/vehicles/{id}/qr:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [user]
+      summary: Buat QR plat baru
+      description: |
+        QR plat (`PV1.`) dipakai di app jukir seperti kartu RFID. QR statis dan ditandatangani server; membuat QR baru
+        menaikkan versi sehingga QR lama ditolak. 404 `vehicle_not_found` jika plat bukan milik nomor HP ini.
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
+        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`qr_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    get:
+      tags: [user]
+      summary: Tampilkan QR plat yang aktif
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
+        "404": { description: "`vehicle_not_found` atau `qr_not_active`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [user]
+      summary: Blokir QR plat (HP hilang)
+      security: [{ userToken: [] }]
+      responses:
+        "204": { description: Diblokir }
+        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/vehicles/{id}/cards/{card_id}/block:
+    post:
+      tags: [user]
+      summary: Blokir satu kartu RFID plat ini (kartu hilang)
+      description: Kartu lain dan saldo plat tidak terpengaruh.
+      security: [{ userToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: card_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Diblokir }
+        "404": { description: "`vehicle_not_found` atau `card_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`card_already_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/topups:
+    post:
+      tags: [user]
+      summary: Beli voucher (top up saldo plat milik pengguna), pembayaran dummy
+      description: Sama dengan `POST /v1/public/topups`, tetapi plat dipilih dari kendaraan milik nomor HP yang login.
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, vehicle_id, amount]
+              properties:
+                client_txn_id: { type: string, format: uuid }
+                vehicle_id: { type: string, format: uuid }
+                amount: { type: integer, format: int64, minimum: 10000, maximum: 2000000 }
+      responses:
+        "200":
+          description: Lunas (dummy)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, replayed, plate_no, amount, balance, payment_provider]
+                properties:
+                  payment_id: { type: string, format: uuid }
+                  replayed: { type: boolean }
+                  plate_no: { type: string }
+                  amount: { type: integer, format: int64 }
+                  balance: { type: integer, format: int64 }
+                  payment_provider: { type: string }
+        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`payment_unavailable` atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_amount`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/admin/tickets:
+    get:
+      tags: [admin]
+      summary: Karcis wisatawan untuk satu tanggal pemakaian (terbaru dulu, maksimal 2000)
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Ticket" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/ticket-revenue:
+    get:
+      tags: [admin]
+      summary: Penjualan karcis per area (pemda) menurut tanggal pemakaian
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TicketRevenueRow" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/merchants:
+    get:
+      tags: [admin]
+      summary: Daftar merchant terdaftar (tempat top up tunai)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, simulation_enabled]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Merchant" } }
+                  simulation_enabled: { type: boolean, description: Server memakai pembayaran dummy, jadi `simulate-topup` bisa dipakai }
+    post:
+      tags: [admin]
+      summary: Tambah merchant (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MerchantCreate" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Merchant" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/merchants/{id}:
+    put:
+      tags: [admin]
+      summary: Ubah nama, jenis, alamat, dan status merchant (tenant_admin). Kode tetap.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MerchantInput" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Merchant" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/merchants/{id}/simulate-topup:
+    post:
+      tags: [admin]
+      summary: Simulasi top up tunai di merchant (tenant_admin, hanya dev/staging)
+      description: |
+        Menambah saldo tanpa uang sungguhan, untuk menguji alur sampai integrasi merchant diputuskan.
+        Dibalas 409 `simulation_disabled` jika server tidak memakai pembayaran dummy (selalu di production).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, plate, amount]
+              properties:
+                client_txn_id: { type: string, format: uuid, description: Kirim ulang dengan ID yang sama tidak menambah saldo lagi }
+                plate: { type: string, example: N 1234 AB }
+                amount: { type: integer, format: int64, minimum: 1, maximum: 2000000 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, replayed, plate_no, amount, balance]
+                properties:
+                  payment_id: { type: string, format: uuid }
+                  replayed: { type: boolean }
+                  plate_no: { type: string }
+                  amount: { type: integer, format: int64 }
+                  balance: { type: integer, format: int64 }
+        "404": { description: "`merchant_not_found` atau `vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`simulation_disabled`, `merchant_inactive`, atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/merchant-summary:
+    get:
+      tags: [admin]
+      summary: Rekap tunai per merchant pada satu tanggal (bahan setoran merchant)
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/MerchantSummaryRow" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/parking-active:
+    get:
+      tags: [admin]
+      summary: Jumlah kendaraan yang sedang parkir dan petugas yang sedang bertugas, per lokasi
+      description: |
+        Sedang parkir = sesi terbuka yang dimulai hari ini (zona waktu tenant). Kendaraan yang pergi tanpa
+        checkout tetap terhitung sampai masuk di lokasi lain atau ganti hari. Lokasi tanpa kendaraan dan
+        tanpa petugas tidak dikirim.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ActiveSummary" } } } }
+
+  /v1/admin/parking-active/sessions:
+    get:
+      tags: [admin]
+      summary: Daftar kendaraan yang sedang parkir (paling lama dulu, maksimal 1000)
+      description: Wajib mengisi `location_id`, `plate` (potongan plat, minimal 2 karakter), atau keduanya.
+      parameters:
+        - { name: location_id, in: query, schema: { type: string, format: uuid } }
+        - { name: plate, in: query, schema: { type: string, example: N 1234 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ActiveSessions" } } } }
+        "400": { description: "`filter_required` atau `invalid_location`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/admin/parking-revenue:
+    get:
+      tags: [admin]
+      summary: Pendapatan parkir per lokasi dan area (pemda) pada satu tanggal
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RevenueRow" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/employees:
+    get:
+      tags: [admin]
+      summary: Daftar pegawai
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Employee" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Tambah pegawai, opsional sekaligus akun login (tenant_admin, ops_admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name]
+              properties:
+                full_name: { type: string }
+                phone: { type: string, example: "+6281234567890" }
+                position: { type: string, enum: [jukir, valet, supervisor, manager_ops], default: jukir }
+                joined_on: { type: string, format: date }
+                initial_password: { type: string, minLength: 8, description: "Jika diisi, dibuat akun login dengan nomor HP. Minimal 8 karakter untuk jukir dan valet, 12 untuk peran web admin; password umum ditolak (`weak_password`)" }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/employees/{id}/status:
+    post:
+      tags: [admin]
+      summary: Ubah status pegawai (tenant_admin, ops_admin). Selain active, semua HP dan sesi app jukir pegawai itu dicabut
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [status], properties: { status: { type: string, enum: [active, leave, inactive] } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/placements:
+    get:
+      tags: [admin]
+      summary: Daftar penempatan
+      parameters:
+        - { name: employee_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Placement" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Tempatkan petugas di lokasi + shift (tenant_admin, ops_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Placement" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/Placement" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/attendance:
+    get:
+      tags: [admin]
+      summary: Rekap presensi satu tanggal (zona waktu tenant)
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Presensi yang clock-in pada tanggal itu, urut waktu clock-in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AttendanceRow" } }
+        "400": { description: "Format tanggal salah (`invalid_date`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/admin/tariffs:
+    get:
+      tags: [admin]
+      summary: Versi terbaru setiap kode tarif
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TariffPlan" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Tarif baru, versi 1 (tenant_admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TariffPlanInput" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/TariffPlan" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/tariffs/{code}/versions:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [admin]
+      summary: Riwayat versi satu tarif, terbaru dulu
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TariffPlan" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: Versi baru (tenant_admin). Versi sebelumnya berhenti tepat saat versi baru berlaku; jenis kendaraan tidak boleh berubah
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TariffPlanInput" } } } }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/TariffPlan" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/tariffs/quote:
+    post:
+      tags: [admin]
+      summary: Simulasi biaya satu sesi (tarif yang berlaku saat masuk)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location_id, vehicle_type, entered_at, exited_at]
+              properties:
+                location_id: { type: string, format: uuid }
+                vehicle_type: { type: string, enum: [motor, mobil, truk_bus] }
+                entered_at: { type: string, format: date-time }
+                exited_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Tarif yang dipakai dan rincian biaya
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan: { $ref: "#/components/schemas/TariffPlan" }
+                  quote:
+                    type: object
+                    properties:
+                      amount: { type: integer, format: int64, description: Rupiah }
+                      scheme: { type: string }
+                      duration_minutes: { type: integer }
+                      grace_applied: { type: boolean }
+                      billable_hours: { type: integer }
+                      full_days: { type: integer }
+                      capped: { type: boolean }
+        "422": { description: "Belum ada tarif untuk lokasi + jenis kendaraan (`tariff_not_configured`)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/admin/locations/{id}/tariffs:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [admin]
+      summary: Riwayat penugasan tarif di lokasi
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TariffAssignment" } } } } } } }
+    post:
+      tags: [admin]
+      summary: Tetapkan tarif untuk satu jenis kendaraan di lokasi mulai waktu tertentu (tenant_admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicle_type, plan_code]
+              properties:
+                vehicle_type: { type: string, enum: [motor, mobil, truk_bus] }
+                plan_code: { type: string }
+                valid_from: { type: string, format: date-time, description: Kosong = sekarang; tidak boleh di masa lalu }
+      responses:
+        "201": { description: Ditetapkan, content: { application/json: { schema: { $ref: "#/components/schemas/TariffAssignment" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/field/tariffs:
+    get:
+      tags: [field]
+      summary: Tarif yang berlaku sekarang di satu lokasi, semua jenis kendaraan (diunduh app jukir untuk offline)
+      parameters:
+        - { name: location_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/TariffPlan" } } } } } } }
+
+components:
+  parameters:
+    ID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+
+  requestBodies:
+    RefreshToken:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, required: [refresh_token], properties: { refresh_token: { type: string } } }
+
+  responses:
+    Error:
+      description: Error dengan kode stabil
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: "Terlalu banyak percobaan dari alamat IP ini (`rate_limited`); tunggu sesuai `Retry-After`"
+      headers:
+        Retry-After: { description: Detik sampai boleh mencoba lagi, schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Tokens:
+      description: Pasangan token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/TokenPair" }
+
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token akses web admin (JWT EdDSA, 15 menit).
+    deviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token perangkat jukir terdaftar (iam.device), berumur 15 menit.
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token pengguna (aud = user) dari login OTP, berumur 15 menit. Tidak berlaku di /v1/admin dan /v1/field.
+
+  schemas:
+    OwnedVehicle:
+      type: object
+      required: [id, plate_no, vehicle_type, balance, qr_active, cards, max_cards]
+      properties:
+        id: { type: string, format: uuid }
+        plate_no: { type: string, example: N1234AB }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        balance: { type: integer, format: int64 }
+        qr_active: { type: boolean }
+        max_cards: { type: integer, example: 3 }
+        cards:
+          type: array
+          items:
+            type: object
+            required: [id, uid_suffix, status]
+            properties:
+              id: { type: string, format: uuid }
+              uid_suffix: { type: string, example: 9F3A, description: 4 karakter terakhir UID kartu }
+              status: { type: string, enum: [assigned, blocked, lost] }
+              assigned_at: { type: [string, "null"], format: date-time }
+    VehicleQR:
+      type: object
+      required: [vehicle_id, plate_no, qr, qr_version]
+      properties:
+        vehicle_id: { type: string, format: uuid }
+        plate_no: { type: string }
+        qr: { type: string, description: "Isi QR plat, diawali PV1." }
+        qr_version: { type: integer }
+    PublicVehicle:
+      type: object
+      required: [plate, card_suffix]
+      properties:
+        plate: { type: string, example: N 1234 AB }
+        card_suffix: { type: string, pattern: "^[0-9A-Fa-f]{4}$", description: 4 karakter terakhir UID kartu RFID }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: plate_taken }
+        message: { type: string }
+        request_id: { type: string }
+
+    VehicleType:
+      type: string
+      enum: [motor, mobil, truk_bus]
+
+    RegisterVehicleRequest:
+      type: object
+      required: [client_txn_id, vehicle_id, location_id, plate, vehicle_type, card_uid, initial_topup, occurred_at]
+      properties:
+        client_txn_id: { type: string, format: uuid }
+        vehicle_id:
+          type: string
+          format: uuid
+          description: UUIDv7 dibuat di HP, menjadi ID kendaraan
+        owner_phone:
+          type: string
+          example: "081234567890"
+          description: |
+            Nomor HP pemilik, opsional. Wajib bila pemilik mau memakai QR plat di aplikasi (login OTP dengan
+            nomor ini). Disimpan terenkripsi. Server tanpa `PARKON_DATA_KEY` menolak dengan 409 `phone_storage_unavailable`.
+        location_id: { type: string, format: uuid }
+        plate:
+          type: string
+          example: N 1234 AB
+          description: Seperti diketik petugas; server menormalkan menjadi N1234AB
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        card_uid:
+          type: string
+          example: 04A1B2C3D4
+          description: UID kartu RFID (hex). Huruf kecil dan pemisah diabaikan.
+        initial_topup:
+          type: integer
+          format: int64
+          maximum: 2000000
+          description: Saldo awal rupiah, minimal `min_initial_topup` tenant (default 50.000)
+        occurred_at: { type: string, format: date-time }
+
+    RegisterVehicleResult:
+      type: object
+      required: [outcome, replayed]
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, plate_registered, card_unavailable, topup_below_minimum, location_inactive, offline_not_allowed,
+                 not_clocked_in, clocked_in_elsewhere, attendance_expired, payment_unavailable]
+        replayed: { type: boolean }
+        vehicle_id: { type: string, format: uuid }
+        plate_no: { type: string, example: N1234AB }
+        card_id: { type: string, format: uuid }
+        card_price: { type: integer, format: int64, description: Harga kartu }
+        initial_topup: { type: integer, format: int64 }
+        total_amount: { type: integer, format: int64, description: Harga kartu + saldo awal yang dibayar non-tunai }
+        payment_provider: { type: string, enum: [dummy], description: dummy = tidak ada uang sungguhan }
+        balance: { type: integer, format: int64 }
+        min_initial_topup: { type: integer, format: int64, description: Diisi jika `topup_below_minimum` }
+
+    TapRequest:
+      type: object
+      description: Isi salah satu, `card_uid` (kartu) atau `qr` (karcis wisatawan `PO1.` atau QR plat `PV1.`).
+      required: [client_txn_id, action, location_id, occurred_at]
+      properties:
+        client_txn_id: { type: string, format: uuid }
+        action: { type: string, enum: [tap_in, tap_out] }
+        session_id:
+          type: string
+          format: uuid
+          description: Wajib untuk tap_in. UUIDv7 dibuat di HP, menjadi ID sesi.
+        card_uid: { type: string }
+        qr: { type: string, maxLength: 400, description: Isi QR apa adanya (karcis atau QR plat) }
+        location_id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+
+    TapResult:
+      type: object
+      required: [outcome, replayed]
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, insufficient_balance, card_not_found, card_blocked, card_not_assigned, vehicle_inactive,
+                 location_inactive, location_no_area, tariff_not_configured, tariff_unsupported, no_open_session,
+                 session_already_open, wrong_location, session_auto_closed, offline_not_allowed,
+                 not_clocked_in, clocked_in_elsewhere, attendance_expired,
+                 ticket_invalid, ticket_wrong_tenant, ticket_wrong_area, ticket_not_yet_valid, ticket_expired,
+                 ticket_forfeited, ticket_void, ticket_not_checked_out, ticket_unavailable,
+                 vehicle_qr_invalid, vehicle_qr_blocked]
+        id_type: { type: string, enum: [card, ticket, vehicle_qr] }
+        ticket_use_date: { type: string, format: date, description: Tanggal pemakaian, jika ID-nya karcis }
+        replayed: { type: boolean }
+        session_id: { type: string, format: uuid }
+        plate_no: { type: string }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        charged_amount:
+          type: integer
+          format: int64
+          description: Rupiah yang dipotong saat Tap In. 0 jika gratis karena periode masih berlaku.
+        free_by_period: { type: boolean }
+        period_until: { type: string, format: date-time, description: "Akhir periode (eksklusif). Hari kalender: pukul 00.00 hari berikutnya, zona waktu tenant" }
+        required_amount: { type: integer, format: int64, description: Diisi jika `insufficient_balance` }
+        refunded_amount: { type: integer, format: int64, description: Tap Out dalam masa toleransi (add-on) }
+        balance: { type: integer, format: int64 }
+        auto_closed_session_id: { type: string, format: uuid, description: Sesi lama di lokasi lain yang ditutup `not_checked_out` oleh Tap In ini }
+        period_forfeited: { type: boolean, description: Periode hari ini hangus karena tidak checkout di lokasi sebelumnya, jadi ditagih lagi }
+        session_location_id: { type: string, format: uuid, description: Lokasi sesi yang masih terbuka, diisi jika `wrong_location` atau `ticket_not_checked_out` }
+        session_location_name: { type: string, description: Diisi jika `wrong_location` atau `ticket_not_checked_out` }
+
+    CardInfo:
+      type: object
+      properties:
+        card_uid: { type: string }
+        status: { type: string, enum: [ready, assigned, blocked, lost] }
+        plate_no: { type: [string, "null"] }
+        vehicle_type: { type: [string, "null"] }
+        balance: { type: [integer, "null"], format: int64 }
+
+    Area:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: "35.07", description: Kode wilayah Kemendagri }
+        name: { type: string, example: Kabupaten Malang }
+        kind: { type: string, enum: [kabupaten, kota] }
+        province: { type: string }
+        status: { type: string, enum: [active, inactive] }
+
+    RegisteredVehicle:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        plate_no: { type: string }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        status: { type: string, enum: [active, disputed, inactive] }
+        card_uid: { type: [string, "null"] }
+        card_status: { type: [string, "null"] }
+        balance: { type: [integer, "null"], format: int64 }
+        registered_location_id: { type: string, format: uuid }
+        registered_at: { type: string, format: date-time }
+
+    CashSummaryRow:
+      type: object
+      description: Uang tunai yang diterima satu jukir (dalam rupiah). total_amount = yang harus disetor.
+      properties:
+        employee_id: { type: string, format: uuid }
+        card_sale_count: { type: integer }
+        card_sale_amount: { type: integer, format: int64 }
+        topup_count: { type: integer }
+        topup_amount: { type: integer, format: int64 }
+        parking_count: { type: integer }
+        parking_amount: { type: integer, format: int64 }
+        total_amount: { type: integer, format: int64 }
+
+    TicketIssueResult:
+      type: object
+      required: [outcome, replayed]
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, location_inactive, location_no_area, tariff_not_configured, tariff_unsupported, offline_not_allowed,
+                 not_clocked_in, clocked_in_elsewhere, attendance_expired, payment_unavailable, ticket_unavailable]
+        replayed: { type: boolean }
+        ticket_id: { type: string, format: uuid }
+        plate_no: { type: string, example: N1234AB }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        use_date: { type: string, format: date }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time, description: Eksklusif (00.00 hari berikutnya) }
+        area_name: { type: string }
+        price: { type: integer, format: int64 }
+        payment_provider: { type: string, enum: [dummy], description: dummy = tidak ada uang sungguhan }
+        qr: { type: string, description: "Isi QR karcis: tautan halaman karcis digital + `#` + token, atau token saja" }
+
+    Ticket:
+      type: object
+      required: [id, plate_no, vehicle_type, area_id, use_date, price, state, use_count, first_used_at, issued_location_id, issued_by, issued_at]
+      properties:
+        id: { type: string, format: uuid }
+        plate_no: { type: string }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        area_id: { type: string, format: uuid }
+        use_date: { type: string, format: date }
+        price: { type: integer, format: int64 }
+        state: { type: string, enum: [unused, used, forfeited, expired, void], description: forfeited = hangus karena tidak checkout; expired = tidak pernah dipakai sampai tanggalnya lewat }
+        use_count: { type: integer, description: Jumlah masuk parkir }
+        first_used_at: { type: [string, "null"], format: date-time }
+        issued_location_id: { type: string, format: uuid }
+        issued_by: { type: string, format: uuid, description: ID pegawai }
+        issued_at: { type: string, format: date-time }
+
+    DigitalTicket:
+      type: object
+      required: [plate_no, vehicle_type, use_date, valid_from, valid_until, area_name, state, parked_location_name]
+      properties:
+        plate_no: { type: string }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        use_date: { type: string, format: date }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        area_name: { type: string }
+        state: { type: string, enum: [unused, used, forfeited, expired, void] }
+        parked_location_name: { type: [string, "null"], description: Lokasi tempat kendaraan masih tercatat parkir (belum checkout) }
+
+    TicketRevenueRow:
+      type: object
+      description: Termasuk karcis yang tidak dipakai (tidak ada pengembalian uang di MVP).
+      required: [area_id, sold_count, sold_amount, used_count]
+      properties:
+        area_id: { type: string, format: uuid }
+        sold_count: { type: integer }
+        sold_amount: { type: integer, format: int64 }
+        used_count: { type: integer }
+
+    MerchantInput:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, maxLength: 120 }
+        kind: { type: string, enum: [minimarket, konter, lainnya] }
+        address: { type: [string, "null"], maxLength: 300 }
+        status: { type: string, enum: [active, inactive], default: active }
+
+    MerchantCreate:
+      allOf:
+        - { $ref: "#/components/schemas/MerchantInput" }
+        - type: object
+          required: [code]
+          properties:
+            code: { type: string, example: IDM-KPJ, description: "Unik per tenant, 2-40 karakter: huruf besar, angka, _ atau -" }
+
+    Merchant:
+      type: object
+      required: [id, code, name, kind, address, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [minimarket, konter, lainnya] }
+        address: { type: [string, "null"] }
+        status: { type: string, enum: [active, inactive] }
+        created_at: { type: string, format: date-time }
+
+    MerchantSummaryRow:
+      type: object
+      description: Tunai yang diterima satu merchant (rupiah), belum dipotong fee.
+      required: [merchant_id, code, name, topup_count, topup_amount, total_amount]
+      properties:
+        merchant_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        topup_count: { type: integer }
+        topup_amount: { type: integer, format: int64 }
+        total_amount: { type: integer, format: int64 }
+
+    ActiveSummary:
+      type: object
+      required: [as_of, long_stay_minutes, items]
+      properties:
+        as_of: { type: string, format: date-time }
+        long_stay_minutes: { type: integer, description: Batas lama parkir yang ditandai (kemungkinan lupa checkout) }
+        items: { type: array, items: { $ref: "#/components/schemas/ActiveLocation" } }
+
+    ActiveLocation:
+      type: object
+      required: [location_id, motor, mobil, truk_bus, total, long_stay, officers]
+      properties:
+        location_id: { type: string, format: uuid }
+        motor: { type: integer }
+        mobil: { type: integer }
+        truk_bus: { type: integer }
+        total: { type: integer }
+        long_stay: { type: integer, description: Kendaraan yang parkir selama `long_stay_minutes` atau lebih }
+        officers:
+          type: array
+          description: Petugas yang sedang clock-in di lokasi ini; mereka yang bertanggung jawab atas kendaraan di sana
+          items:
+            type: object
+            required: [employee_id, full_name, clock_in_at, recorded_count]
+            properties:
+              employee_id: { type: string, format: uuid }
+              full_name: { type: string }
+              clock_in_at: { type: string, format: date-time }
+              recorded_count: { type: integer, description: Kendaraan yang masih parkir di sini dan dicatat masuk oleh petugas ini }
+
+    PlateStatus:
+      type: object
+      required: [plate_no, as_of, open_session]
+      properties:
+        plate_no: { type: string, description: Plat yang dinormalkan }
+        as_of: { type: string, format: date-time }
+        open_session:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [location_id, location_name, id_type, started_at, here]
+              properties:
+                location_id: { type: string, format: uuid }
+                location_name: { type: string }
+                id_type: { type: string, enum: [card, ticket, vehicle_qr, cash], description: cash hanya di data lama }
+                started_at: { type: string, format: date-time }
+                here: { type: boolean, description: Sesi di lokasi petugas; tap berikutnya adalah Tap Out }
+
+    ActiveSessions:
+      type: object
+      required: [as_of, long_stay_minutes, truncated, items]
+      properties:
+        as_of: { type: string, format: date-time }
+        long_stay_minutes: { type: integer }
+        truncated: { type: boolean, description: true jika masih ada kendaraan lain di luar batas 1000 baris }
+        items: { type: array, items: { $ref: "#/components/schemas/ActiveSession" } }
+
+    ActiveSession:
+      type: object
+      required: [id, location_id, plate_no, vehicle_type, id_type, started_at, long_stay, opened_by, opened_by_name]
+      properties:
+        id: { type: string, format: uuid }
+        location_id: { type: string, format: uuid }
+        plate_no: { type: [string, "null"] }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        id_type: { type: string, enum: [card, ticket, vehicle_qr, cash], description: cash hanya di data lama }
+        started_at: { type: string, format: date-time }
+        long_stay: { type: boolean }
+        opened_by: { type: string, format: uuid, description: ID pegawai yang mencatat masuk }
+        opened_by_name: { type: string }
+
+    RevenueRow:
+      type: object
+      description: Pendapatan parkir (rupiah) satu lokasi. net_amount = card_amount - refunded_amount + cash_amount.
+      properties:
+        location_id: { type: string, format: uuid }
+        area_id: { type: [string, "null"], format: uuid }
+        card_sessions: { type: integer }
+        card_amount: { type: integer, format: int64 }
+        refunded_amount: { type: integer, format: int64 }
+        free_by_period_sessions: { type: integer }
+        ticket_sessions: { type: integer, description: Sesi dengan karcis wisatawan; uangnya ada di `/v1/admin/ticket-revenue` }
+        not_checked_out_sessions: { type: integer, description: Sesi yang ditinggal tanpa checkout lalu kendaraan masuk di lokasi lain }
+        auto_closed_sessions: { type: integer, description: Sesi yang ditutup otomatis saat ganti hari }
+        cash_sessions: { type: integer }
+        cash_amount: { type: integer, format: int64 }
+        net_amount: { type: integer, format: int64 }
+
+    TokenPair:
+      type: object
+      properties:
+        access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        refresh_token: { type: string }
+        refresh_expires_at: { type: string, format: date-time }
+        tenant_id: { type: string, format: uuid }
+        roles: { type: array, items: { type: string, enum: [tenant_admin, ops_admin, supervisor, finance, jukir] } }
+        device_id: { type: string, format: uuid }
+        employee_id: { type: string, format: uuid }
+
+    Claims:
+      type: object
+      properties:
+        sub: { type: string, format: uuid }
+        tid: { type: string, format: uuid }
+        roles: { type: array, items: { type: string } }
+        did: { type: string, format: uuid }
+        eid: { type: string, format: uuid }
+        iat: { type: integer }
+        exp: { type: integer }
+
+    Device:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        status: { type: string, enum: [pending, active, revoked] }
+        user_id: { type: string, format: uuid, description: Akun jukir pemilik HP; kosong untuk HP lama yang belum dipakai login }
+        user_name: { type: string }
+        user_phone: { type: string }
+        revoked_at: { type: string, format: date-time }
+        revoke_reason: { type: string, enum: [admin, replaced, employee_inactive], description: "admin = dicabut admin; replaced = jukir login di HP lain; employee_inactive = pegawai dinonaktifkan" }
+        enrollment_code: { type: string, description: Hanya saat dibuat }
+        enrollment_expires_at: { type: string, format: date-time }
+        enrolled_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+
+    DeviceList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Device" } }
+
+    AreaGroup:
+      type: object
+      required: [code, name]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        code: { type: string, example: KEPANJEN }
+        name: { type: string }
+
+    Location:
+      type: object
+      required: [code, name, kind]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        area_group_id: { type: [string, "null"], format: uuid, deprecated: true, description: Diganti area_id }
+        area_id: { type: [string, "null"], format: uuid, description: "Area (pemda) dari /v1/admin/areas. Wajib untuk tap kartu." }
+        code: { type: string, example: LOC-ALUNALUN }
+        name: { type: string }
+        kind: { type: string, enum: [tju, kantong, gedung] }
+        capacity_2w: { type: integer, minimum: 0 }
+        capacity_4w: { type: integer, minimum: 0 }
+        status: { type: string, enum: [active, inactive, maintenance], default: active }
+        lat: { type: [number, "null"] }
+        lng: { type: [number, "null"] }
+        geofence_m: { type: integer, minimum: 10, maximum: 5000, default: 100 }
+
+    Employee:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        phone: { type: [string, "null"] }
+        position: { type: string, enum: [jukir, valet, supervisor, manager_ops] }
+        joined_on: { type: [string, "null"], format: date }
+        status: { type: string, enum: [active, leave, inactive] }
+        has_login: { type: boolean }
+
+    Placement:
+      type: object
+      required: [employee_id, location_id, shift_start, shift_end, valid_from]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        employee_id: { type: string, format: uuid }
+        location_id: { type: string, format: uuid }
+        shift_start: { type: string, example: "06:00" }
+        shift_end: { type: string, example: "14:00" }
+        valid_from: { type: string, format: date }
+        valid_to: { type: [string, "null"], format: date }
+
+    AttendanceRow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        employee_id: { type: string, format: uuid }
+        employee_name: { type: string }
+        location_id: { type: string, format: uuid }
+        clock_in_at: { type: string, format: date-time }
+        clock_out_at: { type: [string, "null"], format: date-time, description: Kosong = masih bertugas }
+        distance_m: { type: [integer, "null"], description: Jarak ke titik lokasi saat clock-in (meter) }
+        within_radius: { type: boolean, description: "Clock-in di dalam radius lokasi (false hanya jika kebijakan tenant mengizinkan clock-in di luar radius)" }
+        auto_closed: { type: boolean, description: Ditutup otomatis oleh sistem karena lupa clock-out }
+
+    TariffPlanInput:
+      type: object
+      required: [name, vehicle_type, scheme, base_amount]
+      properties:
+        code: { type: string, example: MOTOR-TJU, description: Wajib saat membuat tarif baru; diabaikan saat membuat versi }
+        name: { type: string }
+        vehicle_type: { type: string, enum: [motor, mobil, truk_bus] }
+        scheme: { type: string, enum: [flat, progressive, period, ticket_qr, lost_ticket] }
+        charge_moment:
+          type: string
+          enum: [tap_in, tap_out, issue]
+          description: "Default per skema: flat/period tap_in, progressive/lost_ticket tap_out, ticket_qr issue"
+        base_amount: { type: integer, format: int64, minimum: 0, description: "Rupiah. Progresif: jam pertama" }
+        next_hour_amount: { type: [integer, "null"], format: int64, description: Hanya progresif, per jam berikutnya }
+        max_daily_amount: { type: [integer, "null"], format: int64, description: Hanya progresif, batas per 24 jam }
+        grace_minutes: { type: integer, minimum: 0, maximum: 120, description: Toleransi putar balik }
+        period_type:
+          type: [string, "null"]
+          enum: [calendar_day, duration, null]
+          description: |
+            Hanya skema period. `calendar_day` = 00.00-23.59 zona waktu tenant; `duration` = `period_minutes` sejak Tap In.
+            Kosong = `calendar_day`, atau `duration` jika `period_minutes` diisi.
+        period_minutes: { type: [integer, "null"], minimum: 1, maximum: 10080, description: Wajib untuk period dengan `period_type = duration` dan ticket_qr; selain itu harus kosong }
+        max_uses: { type: [integer, "null"], minimum: 1, description: Hanya ticket_qr }
+        valid_from: { type: string, format: date-time, description: Kosong = sekarang; tidak boleh di masa lalu }
+
+    TariffPlan:
+      allOf:
+        - $ref: "#/components/schemas/TariffPlanInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            version: { type: integer }
+            valid_to: { type: [string, "null"], format: date-time }
+
+    TariffAssignment:
+      type: object
+      properties:
+        location_id: { type: string, format: uuid }
+        vehicle_type: { type: string }
+        plan_code: { type: string }
+        valid_from: { type: string, format: date-time }
