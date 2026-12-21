@@ -46,7 +46,7 @@ export default function Home() {
           href="/karcis/beli"
           icon={<TagOutlined />}
           title="Saya pengunjung"
-          text="Beli karcis parkir harian. Bayar sekali, berlaku seharian."
+          text="Beli karcis harian untuk lokasi parkir Park-On. Bayar sekali, berlaku seharian."
         />
         <Choice
           href="/kartu"
