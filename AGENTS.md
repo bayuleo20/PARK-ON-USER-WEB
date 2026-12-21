@@ -1,0 +1,74 @@
+# Panduan untuk AI agent dan engineer
+
+Berlaku untuk semua AI coding agent dan anggota tim.
+Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode: Inggris.
+
+## Konteks
+
+- Web pengguna (pengendara) Park-On: beli karcis harian, lihat karcis, cek saldo, isi saldo (voucher),
+  dan akun kendaraan lewat login OTP (QR plat, kartu, saldo).
+- Rancangan dan keputusan produk: repo knowledge `bayuleo20/PARK-ON`,
+  `knowledge/70-project-claude/brief-web-dan-app-pengguna.md`. Backend: `bayuleo20/PARK-ON-BACKEND`.
+- Hanya buat layar untuk data yang endpoint-nya sudah ada di backend. Jangan membuat layar dengan data palsu.
+- Repo ini publik. Jangan menulis alamat server internal, kredensial, atau data pengguna di repo.
+
+## Aturan produk (Bayu, 2026-12-21)
+
+- Saldo (voucher) melekat ke **plat**, berlaku lintas tenant dan daerah.
+- Satu plat boleh punya sampai 3 kartu RFID aktif dan satu QR plat. Semua memotong saldo plat yang sama.
+- QR plat hanya lewat akun (login OTP dengan nomor HP pemilik yang dicatat saat registrasi), bisa diganti
+  dan dimatikan. Kartu yang hilang diblokir dari akun.
+- Karcis sekali beli **tidak punya saldo dan tidak bisa diisi**. QR karcis hanya menunjukkan status karcis.
+- Pengguna tidak bisa mendaftarkan kendaraan atau kartu dari web; itu di petugas atau merchant.
+- Pembayaran dan OTP masih **dummy**. Teks "Uji coba" di form pembayaran dihapus saat payment gateway nyata dipasang.
+
+## Stack
+
+- Next.js 15 (App Router) + TypeScript strict, Ant Design 5 (locale `id_ID`), TanStack Query. Sama dengan web admin.
+- Tampilan untuk HP dulu (lebar maks 480 px).
+- Client API: `openapi-fetch` dengan tipe dari `api/openapi.yaml`. **Jangan menulis tipe request/response API dengan tangan.**
+
+## Kontrak API
+
+- `api/openapi.yaml` adalah salinan dari repo backend. Perbarui dengan `npm run api:sync` (dari `../PARK-ON-BACKEND`)
+  atau `npm run api:sync -- --github [ref]`, lalu commit `api/openapi.yaml` dan `src/api/schema.d.ts` bersama.
+  CI gagal jika keduanya tidak sinkron.
+- Endpoint belum ada di spec → ubah spec di repo backend dulu.
+- Error API: `{"code","message","request_id"}`. Tampilkan `message`; pakai `code` untuk logika. Jangan mencocokkan teks `message`.
+
+## Proxy dan sesi (BFF)
+
+- Browser **tidak pernah** memegang token. Semua panggilan API lewat `/api/backend/<path backend>`
+  (`src/app/api/backend/[...path]/route.ts`). Backend tidak perlu CORS.
+- Path yang boleh lewat ada di `src/lib/server/routes.ts`: `public` (tanpa login, cookie tidak diteruskan) dan
+  `user` (token pengguna ditempel dari cookie). Tambahkan path baru di sana beserta test-nya.
+- Login: `POST /v1/user/otp/request` lewat proxy, lalu `POST /api/auth/verify` yang menyimpan token di cookie httpOnly
+  `pu_access` dan `pu_refresh`. Keluar: `POST /api/auth/logout`. Refresh hanya di `src/lib/server/session.ts`
+  (diserialkan per token karena refresh token sekali pakai).
+- Respons 401 `session_expired` → client mengarahkan ke `/masuk?next=...`. Middleware hanya menjaga `/akun`.
+- Proxy meneruskan `x-forwarded-for`. Agar batas laju backend berlaku per pengguna, alamat server web ini harus ada di
+  `PARKON_TRUSTED_PROXIES` backend.
+- Kode di `src/lib/server/` hanya untuk server (`import "server-only"`).
+
+## Aturan UI
+
+- Uang: rupiah integer (`rupiah()` di `src/lib/format.ts`), jangan float. Nominal isi saldo 10.000 sampai 2.000.000.
+- Kunci idempoten (`ticket_id`, `client_txn_id`) dibuat sekali per isi form dan dipakai ulang saat tombol ditekan lagi,
+  supaya jaringan putus tidak membuat karcis atau isi saldo ganda.
+- Karcis: token di bagian `#` alamat `/karcis#<token>`, jangan dipindah ke path atau query. Isi QR backend bisa token saja
+  atau `PARKON_TICKET_WEB_URL#token` (`ticketToken()`). Set `PARKON_TICKET_WEB_URL` backend ke `<domain web ini>/karcis`.
+- Karcis yang dibeli disimpan di `localStorage` HP itu (`src/lib/tickets.ts`), supaya bisa dibuka lagi tanpa login.
+- Cek/isi saldo tanpa login: plat + 4 karakter terakhir UID kartu. Backend menjawab 404 yang sama untuk semua sebab.
+- Warna, font, dan logo: `BRAND` dan `theme` di `src/lib/theme.ts`. Teks di atas oranye memakai `ink`.
+- Komponen Ant Design dipakai di komponen client (`"use client"`); `Typography.Title` dkk. tidak jalan di server component.
+- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`.
+
+## Perintah
+
+```
+npm run dev         # http://localhost:3001, butuh PARKON_API_URL di .env.local
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
