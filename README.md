@@ -34,4 +34,7 @@ npm run dev                  # http://localhost:3001
 Backend perlu `PARKON_DATA_KEY` (login pengguna dan QR plat) dan sebaiknya
 `PARKON_TICKET_WEB_URL=<alamat web ini>/karcis`, supaya QR karcis bisa dibuka dengan kamera HP.
 
+Dev server kantor (WSL, Docker): dari root repo jalankan `./scripts/dev-server-up.sh`. Web pengguna jalan di port 8091
+(web admin 8090, API 8080). Aman dijalankan ulang setelah `git pull`.
+
 Docker: `docker build -t parkon-user-web .` lalu `docker run -p 3000:3000 -e PARKON_API_URL=... parkon-user-web`.
