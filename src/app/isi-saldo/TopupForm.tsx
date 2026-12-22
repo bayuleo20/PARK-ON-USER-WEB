@@ -6,16 +6,23 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
-import { TrialPaymentNote } from "@/components/Note";
+import { Note, TrialPaymentNote } from "@/components/Note";
+import { PlateView } from "@/components/PlateInput";
 import { QrisPayment } from "@/components/QrisPayment";
-import { VehicleFields } from "@/components/VehicleFields";
-import { cleanPlate, formatPlate, rupiah } from "@/lib/format";
+import { VehicleProofForm, type Identified } from "@/components/VehicleProofForm";
+import { formatPlate, rupiah } from "@/lib/format";
 import { needsNewPayment, requireUsableTopup, topupQris } from "@/lib/topup";
 import { newId } from "@/lib/uuid";
 
-type Values = { plate: string; card_suffix: string; amount: number };
+type Values = { amount: number };
 
 export function TopupForm() {
+  const [found, setFound] = useState<Identified | null>(null);
+  return found ? <PublicTopup found={found} onDone={() => setFound(null)} /> : <VehicleProofForm onFound={setFound} />;
+}
+
+/** Isi saldo tanpa masuk untuk kendaraan yang sudah dikenali. `onDone` menerima saldo terbaru. */
+export function PublicTopup({ found, onDone }: { found: Identified; onDone: (balance: number) => void }) {
   const [form] = Form.useForm<Values>();
   // Kunci idempoten per isi form: tekan ulang setelah jaringan putus tidak mengisi dua kali.
   const pending = useRef<{ key: string; id: string } | null>(null);
@@ -24,7 +31,7 @@ export function TopupForm() {
 
   const topup = useMutation({
     mutationFn: (v: Values) => {
-      const body = { plate: cleanPlate(v.plate), card_suffix: v.card_suffix, amount: v.amount };
+      const body = { ...found.proof, amount: v.amount };
       const key = JSON.stringify(body);
       if (pending.current?.key !== key) pending.current = { key, id: newId() };
       return unwrap(api.POST("/v1/public/topups", { body: { ...body, client_txn_id: pending.current.id } })).then(requireUsableTopup);
@@ -75,14 +82,8 @@ export function TopupForm() {
           }
           extra={
             <Flex vertical gap={8}>
-              <Button
-                size="large"
-                onClick={() => {
-                  restart();
-                  form.resetFields();
-                }}
-              >
-                Isi lagi
+              <Button type="primary" size="large" onClick={() => onDone(r.balance)}>
+                Selesai
               </Button>
               <Link href="/">Kembali ke beranda</Link>
             </Flex>
@@ -96,12 +97,15 @@ export function TopupForm() {
     <Flex vertical gap={16}>
       <Card>
         <Form form={form} layout="vertical" requiredMark={false} initialValues={{ amount: 50_000 }} onFinish={(v) => topup.mutate(v)}>
-          <VehicleFields />
+          <PlateView plate={formatPlate(found.vehicle.plate_no)} />
+          <Note center style={{ marginBottom: 16 }}>
+            Saldo sekarang {rupiah(found.vehicle.balance)}
+          </Note>
           <AmountField />
           <Button type="primary" htmlType="submit" block size="large" loading={topup.isPending}>
             Bayar
           </Button>
-          <TrialPaymentNote extra="Saldo berlaku untuk plat ini, di semua kartu dan QR kendaraan yang terhubung." />
+          <TrialPaymentNote extra="Saldo berlaku untuk plat ini, di semua kartu dan QR yang memakai saldo yang sama." />
         </Form>
       </Card>
       {topup.isError && <Alert type="error" showIcon message={topup.error.message} />}

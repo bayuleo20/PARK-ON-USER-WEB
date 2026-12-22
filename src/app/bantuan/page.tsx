@@ -25,15 +25,23 @@ const FAQ = [
   },
   {
     q: "Di mana nomor kartu saya?",
-    a: "Cek saldo dan isi saldo tanpa masuk akun memakai 4 karakter terakhir nomor kartu. Jika tidak tahu, tanyakan ke petugas parkir, atau masuk ke akun dengan nomor HP pemilik.",
+    a: "Nomor kartu hanya diperlukan jika Anda tidak punya QR. Pakai 4 karakter terakhirnya. Jika tidak tahu, tanyakan ke petugas parkir, atau tempelkan kartu ke HP lewat app Park-On.",
   },
   {
     q: "Kartu saya hilang.",
-    a: "Masuk ke akun dengan nomor HP pemilik, lalu blokir kartu itu di bagian Kelola kartu dan QR. Saldo tetap aman karena melekat ke plat, bukan ke kartu.",
+    a: "Jika kartu sudah terhubung ke akun, masuk lalu blokir kartu itu di bagian Kelola. Saldo tetap aman di akun. Jika belum terhubung, hubungi CS Park-On.",
   },
   {
-    q: "Bisa daftar kartu dari web ini?",
-    a: "Belum. Pendaftaran kendaraan dan kartu dilakukan di petugas parkir Park-On atau merchant terdaftar.",
+    q: "Bagaimana cara parkir tanpa kartu?",
+    a: "Buat akun dengan email, tambah kendaraan, lalu isi saldo. Di lokasi parkir, tunjukkan QR kendaraan dari HP atau yang Anda cetak sendiri.",
+  },
+  {
+    q: "Satu kendaraan dipakai beberapa orang. Bagaimana saldonya?",
+    a: "Setiap akun punya saldo sendiri untuk plat yang sama. Kalau mau memakai satu saldo bersama, buka Kelola lalu undang orang itu. Masing-masing punya QR sendiri.",
+  },
+  {
+    q: "Bisa dapat kartu dari web ini?",
+    a: "Belum. Kartu didapat di petugas parkir Park-On atau merchant terdaftar. Setelah itu kartu bisa dihubungkan ke akun lewat app Park-On.",
   },
 ];
 

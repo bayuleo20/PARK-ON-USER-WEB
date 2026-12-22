@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Masuk" };
 
 export default function LoginPage() {
   return (
-    <Shell title="Masuk dengan nomor HP" back="/">
+    <Shell title="Masuk atau daftar" back="/">
       <Suspense>
         <LoginForm />
       </Suspense>

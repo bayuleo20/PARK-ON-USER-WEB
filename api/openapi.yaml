@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Park-On Backend API
-  version: 0.15.0
+  version: 0.17.0
   description: |
     Kontrak API backend Park-On (in-house). Spec ini sumber kebenaran: client Flutter
     (app jukir) dan Next.js (web admin) digenerate dari sini, dan handler Go mengikutinya.
@@ -11,8 +11,8 @@ info:
     - `/v1/auth` login web admin, refresh, logout.
     - `/v1/admin` untuk web admin: peran tenant.
     - `/v1/public` untuk web pengguna tanpa login: karcis digital, beli karcis, cek saldo, top up (dummy).
-    - `/v1/user` untuk aplikasi dan web pengguna dengan login OTP nomor HP (OTP masih dummy): kendaraan milik
-      nomor HP itu, saldo, kartu, QR plat, blokir, top up.
+    - `/v1/user` untuk aplikasi dan web pengguna dengan login OTP email: kendaraan dan saldo
+      miliknya atau yang dibagikan kepadanya, kartu, QR plat, undangan anggota, blokir, top up.
 
     Setiap perintah dari HP membawa `client_txn_id` (UUIDv7 dibuat di HP). Mengirim ulang
     perintah dengan `client_txn_id` yang sama selalu mengembalikan balasan yang sama,
@@ -23,7 +23,8 @@ info:
     gagal) dan mengirimnya setelah petugas bisa login lagi.
 
     Aturan MVP (S2, keputusan 2026-12-08):
-    - Kendaraan, kartu, dan saldo berlaku di semua tenant dan pemda (satu saldo per plat).
+    - Kendaraan, kartu, dan saldo berlaku di semua tenant dan pemda (satu plat boleh punya
+      beberapa saldo terpisah, masing-masing milik kartu dan/atau akun pengguna; keputusan 2026-12-22).
     - Saldo tidak boleh minus. Saldo dipotong saat Tap In.
     - Tap kartu dan daftar kendaraan hanya saat online: perintah dengan `occurred_at`
       lebih dari 5 menit lalu ditolak dengan outcome `offline_not_allowed`.
@@ -84,6 +85,8 @@ paths:
         `min_initial_topup` default Rp50.000). Wajib online.
         Payment gateway belum dipilih: di dev pembayaran dummy langsung lunas; jika penyedia belum
         diatur, outcome `payment_unavailable`.
+        Plat yang sudah terdaftar boleh didaftarkan lagi (`existing_vehicle`): kartu baru mendapat saldo sendiri yang
+        terpisah. Jika plat tercatat dengan jenis lain oleh petugas: outcome `vehicle_type_mismatch`.
         Kartu yang belum pernah tercatat otomatis didaftarkan sebagai kartu terbitan tenant ini.
       requestBody:
         required: true
@@ -106,23 +109,26 @@ paths:
   /v1/field/cards:
     post:
       tags: [field]
-      summary: Kartu RFID tambahan untuk plat yang sudah terdaftar (non-tunai, wajib online)
+      summary: Kartu RFID tambahan untuk saldo yang sudah ada (non-tunai, wajib online)
       description: |
-        Satu plat boleh punya beberapa kartu aktif, maksimal 3 (keputusan 2026-12-21). Saldo tetap satu per plat.
+        Satu saldo boleh punya beberapa kartu aktif, maksimal 3 (keputusan 2026-12-21). Saldonya dikenali dari salah satu:
+        kartu lama (`existing_card_uid`) atau QR plat (`qr`), karena satu plat bisa punya beberapa saldo.
         Pengguna membayar harga kartu (`card_price` tenant). Outcome `card_limit_reached` jika sudah 3 kartu aktif,
-        `vehicle_not_found` jika plat belum terdaftar.
+        `card_not_found`, `card_blocked`, `card_not_assigned`, `vehicle_inactive`, `vehicle_qr_invalid`, atau
+        `vehicle_qr_blocked` jika kartu lama atau QR tidak bisa dipakai.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [client_txn_id, location_id, plate, card_uid, occurred_at]
+              required: [client_txn_id, location_id, card_uid, occurred_at]
               properties:
                 client_txn_id: { type: string, format: uuid }
                 location_id: { type: string, format: uuid }
-                plate: { type: string, example: N 1234 AB }
-                card_uid: { type: string }
+                existing_card_uid: { type: string, description: Kartu lama. Isi salah satu dengan qr }
+                qr: { type: string, description: QR plat. Isi salah satu dengan existing_card_uid }
+                card_uid: { type: string, description: Kartu baru }
                 occurred_at: { type: string, format: date-time }
       responses:
         "200":
@@ -135,7 +141,8 @@ paths:
                 properties:
                   outcome:
                     type: string
-                    enum: [accepted, card_limit_reached, vehicle_not_found, card_unavailable, location_inactive, payment_unavailable,
+                    enum: [accepted, card_limit_reached, card_not_found, card_blocked, card_not_assigned, vehicle_inactive,
+                           vehicle_qr_invalid, vehicle_qr_blocked, card_unavailable, location_inactive, payment_unavailable,
                            offline_not_allowed, not_clocked_in, clocked_in_elsewhere, attendance_expired]
                   replayed: { type: boolean }
                   plate_no: { type: string }
@@ -145,7 +152,7 @@ paths:
                   card_price: { type: integer, format: int64 }
                   payment_provider: { type: string }
         "400": { $ref: "#/components/responses/Error" }
-        "422": { description: "`invalid_plate` atau `invalid_card_uid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_card_uid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/field/topups:
     post:
@@ -161,7 +168,7 @@ paths:
       tags: [field]
       summary: Tap In / Tap Out kartu RFID atau QR plat (wajib online)
       description: |
-        Kartu RFID dan QR plat (`PV1.`) menunjuk ke saldo plat yang sama dan diproses sama. QR plat ditolak
+        Kartu RFID dan QR plat (`PV1.`) menunjuk ke satu saldo dan diproses sama. QR plat ditolak
         `vehicle_qr_invalid` jika bukan buatan server atau versinya sudah diganti, dan `vehicle_qr_blocked` jika
         diblokir pemilik. Petugas tetap mencocokkan plat yang tampil dengan kendaraan.
 
@@ -191,6 +198,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TapResult" }
         "400": { $ref: "#/components/responses/Error" }
+
+  /v1/field/vehicle-qr:
+    post:
+      tags: [field]
+      summary: Periksa QR plat sebelum petugas menekan Masuk atau Keluar
+      description: |
+        QR plat statis dan bisa dicetak, jadi app jukir wajib menampilkan plat dan jenis kendaraan dari sini supaya
+        petugas mencocokkannya dengan kendaraan. Tidak membuka atau menutup sesi.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [qr], properties: { qr: { type: string, maxLength: 400 } } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plate_no, vehicle_type, balance]
+                properties:
+                  plate_no: { type: string, example: N1234AB }
+                  vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+                  balance: { type: integer, format: int64 }
+        "404": { description: "`vehicle_qr_invalid`: bukan QR Park-On atau sudah diganti", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`vehicle_qr_blocked` atau `vehicle_inactive`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/field/cash-parkings:
     post:
@@ -236,6 +270,13 @@ paths:
 
         `qr` adalah isi QR yang ditampilkan atau dicetak. Tidak ada endpoint untuk memintanya lagi;
         mengirim ulang perintah yang sama mengembalikan karcis yang sama.
+
+        Penyedia mengikuti `PARKON_ONLINE_PAYMENT_PROVIDER` (kosong = `PARKON_PAYMENT_PROVIDER`):
+        * `dummy`: karcis langsung terbit (`accepted`).
+        * `midtrans`: `payment_pending` + QRIS (`payment_qr_string`, berlaku 15 menit) untuk ditampilkan ke pembeli.
+          Kirim ulang perintah yang sama setiap beberapa detik; server mengecek status ke gateway dan membalas
+          `accepted` + `qr` begitu lunas. `payment_failed`/`payment_expired` = jual lagi dengan perintah baru.
+          Harga, masa berlaku, petugas, dan lokasi dikunci saat pesanan dibuat.
       requestBody:
         required: true
         content:
@@ -258,7 +299,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TicketIssueResult" }
         "400": { $ref: "#/components/responses/Error" }
+        "409": { description: "`ticket_id_taken`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "`invalid_plate` atau `invalid_use_date`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`payment_gateway_error`: gateway tidak bisa dihubungi, kirim ulang perintah yang sama", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/field/parking-active:
     get:
@@ -570,7 +613,7 @@ paths:
   /v1/admin/vehicles:
     get:
       tags: [admin]
-      summary: Kendaraan yang didaftarkan petugas tenant ini, beserta kartu dan saldo
+      summary: Kendaraan yang didaftarkan di tenant ini (petugas atau app pengguna), beserta kartu dan saldo
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RegisteredVehicle" } } } } } } }
 
@@ -758,8 +801,8 @@ paths:
       tags: [public]
       summary: Cek saldo voucher (tanpa login)
       description: |
-        Saldo melekat per plat (keputusan 2026-12-21). Pengguna membuktikan pemilikan dengan plat + 4 karakter
-        terakhir UID kartu yang aktif. Dibatasi 10 permintaan per menit per IP. Tidak ada riwayat di jalur ini.
+        Saldo dikenali dari kartu (tap NFC), QR plat, atau plat + 4 karakter terakhir UID kartu yang aktif
+        (keputusan 2026-12-22). Dibatasi 10 permintaan per menit per IP. Tidak ada riwayat di jalur ini.
       security: []
       requestBody:
         required: true
@@ -778,8 +821,8 @@ paths:
                   plate_no: { type: string, example: N1234AB }
                   vehicle_type: { $ref: "#/components/schemas/VehicleType" }
                   balance: { type: integer, format: int64 }
-        "404": { description: "`vehicle_not_found`: plat atau nomor kartu tidak cocok (pesan sama untuk semua sebab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "`invalid_plate` atau `invalid_card_suffix`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`vehicle_not_found`: kartu, QR, atau plat tidak cocok (pesan sama untuk semua sebab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate`, `invalid_card_uid`, atau `invalid_card_suffix`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/public/topups:
@@ -788,7 +831,7 @@ paths:
       summary: Beli voucher (top up saldo) tanpa login
       description: |
         Nominal 10.000 sampai 2.000.000 (minimum masih asumsi). Pembayaran dan ledger dicatat di tenant tempat
-        kendaraan didaftarkan. `client_txn_id` dibuat browser; kirim ulang = pembayaran yang sama.
+        saldo dibuka. `client_txn_id` dibuat browser; kirim ulang = pembayaran yang sama.
 
         Penyedia mengikuti `PARKON_ONLINE_PAYMENT_PROVIDER`:
         * `dummy`: langsung `paid`, saldo langsung bertambah.
@@ -816,7 +859,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "`payment_unavailable` atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "`invalid_plate`, `invalid_card_suffix`, atau `invalid_amount`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate`, `invalid_card_uid`, `invalid_card_suffix`, atau `invalid_amount`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { description: "`payment_gateway_error`: gateway tidak bisa dihubungi. Kirim ulang dengan client_txn_id sama (status jadi failed jika QRIS gagal dibuat)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
@@ -846,12 +889,12 @@ paths:
   /v1/user/otp/request:
     post:
       tags: [user]
-      summary: Kirim kode OTP login ke nomor HP
+      summary: Kirim kode OTP login ke email
       description: |
-        Kode 6 digit, berlaku 10 menit, maksimal 3 kiriman per 10 menit per nomor (429 `otp_too_many`).
-        Penyedia SMS/WhatsApp belum dipilih: dengan `PARKON_OTP_PROVIDER=dummy` (dilarang di production) kode
+        Kode 6 digit, berlaku 10 menit, maksimal 3 kiriman per 10 menit per email (429 `otp_too_many`).
+        Dengan `PARKON_OTP_PROVIDER=smtp` kode dikirim lewat email; dengan `dummy` (dilarang di production) kode
         dikembalikan di `dev_code`. Server tanpa penyedia atau tanpa `PARKON_DATA_KEY`: 409 `login_unavailable`.
-        Nomor yang belum punya akun tetap dilayani; akun dibuat saat verifikasi.
+        Email yang belum punya akun tetap dilayani; akun dibuat saat verifikasi.
       security: []
       requestBody:
         required: true
@@ -859,9 +902,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [phone]
+              required: [email]
               properties:
-                phone: { type: string, example: "081234567890" }
+                email: { type: string, format: email }
       responses:
         "200":
           description: Kode dikirim
@@ -874,7 +917,8 @@ paths:
                   expires_in: { type: integer, example: 600 }
                   dev_code: { type: string, description: Hanya penyedia dummy }
         "409": { description: "`login_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "`invalid_phone`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_email`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "`otp_send_failed`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { description: "`otp_too_many` atau batas per IP", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/user/otp/verify:
@@ -889,14 +933,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [phone, code]
+              required: [email, code]
               properties:
-                phone: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string, description: Nomor HP saat mendaftar (opsional). Hanya dicatat; belum diverifikasi }
                 code: { type: string, pattern: "^[0-9]{6}$" }
       responses:
         "200": { $ref: "#/components/responses/Tokens" }
         "401": { description: "`otp_invalid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "403": { description: "`account_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_email` atau `invalid_phone`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { description: "`otp_locked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/user/refresh:
@@ -938,73 +984,33 @@ paths:
   /v1/user/me:
     get:
       tags: [user]
-      summary: Nomor HP (disamarkan) dan kendaraan milik nomor itu
-      description: Kendaraan = plat yang didaftarkan di jukir/merchant dengan `owner_phone` sama. Saldo per plat.
+      summary: Profil (disamarkan) dan semua saldo yang bisa dipakai akun ini
       security: [{ userToken: [] }]
       responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [phone, vehicles]
-                properties:
-                  phone: { type: string, example: "+62813****7890" }
-                  vehicles:
-                    type: array
-                    items: { $ref: "#/components/schemas/OwnedVehicle" }
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserProfile" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { description: "`account_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    put:
+      tags: [user]
+      summary: Isi atau ubah nomor HP
+      description: Nomor HP hanya dicatat dan belum diverifikasi, jadi tidak memberi akses ke data apa pun.
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [phone], properties: { phone: { type: string, example: "081234567890" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserProfile" } } } }
+        "422": { description: "`invalid_phone`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
-  /v1/user/vehicles/{id}/qr:
-    parameters:
-      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  /v1/user/wallets:
     post:
       tags: [user]
-      summary: Buat QR plat baru
+      summary: Tambah kendaraan sendiri (saldo baru Rp0)
       description: |
-        QR plat (`PV1.`) dipakai di app jukir seperti kartu RFID. QR statis dan ditandatangani server; membuat QR baru
-        menaikkan versi sehingga QR lama ditolak. 404 `vehicle_not_found` jika plat bukan milik nomor HP ini.
-      security: [{ userToken: [] }]
-      responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
-        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`qr_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    get:
-      tags: [user]
-      summary: Tampilkan QR plat yang aktif
-      security: [{ userToken: [] }]
-      responses:
-        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
-        "404": { description: "`vehicle_not_found` atau `qr_not_active`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    delete:
-      tags: [user]
-      summary: Blokir QR plat (HP hilang)
-      security: [{ userToken: [] }]
-      responses:
-        "204": { description: Diblokir }
-        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-
-  /v1/user/vehicles/{id}/cards/{card_id}/block:
-    post:
-      tags: [user]
-      summary: Blokir satu kartu RFID plat ini (kartu hilang)
-      description: Kartu lain dan saldo plat tidak terpengaruh.
-      security: [{ userToken: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: card_id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        "204": { description: Diblokir }
-        "404": { description: "`vehicle_not_found` atau `card_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`card_already_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-
-  /v1/user/topups:
-    post:
-      tags: [user]
-      summary: Beli voucher (top up saldo plat milik pengguna), dummy atau Midtrans
-      description: Sama dengan `POST /v1/public/topups`, tetapi plat dipilih dari kendaraan milik nomor HP yang login.
+        Plat yang sudah dipakai kartu atau akun lain tetap boleh: saldonya terpisah. Jika plat sudah tercatat, jenis
+        kendaraan yang tercatat yang dipakai (lihat `vehicle_type` di balasan).
       security: [{ userToken: [] }]
       requestBody:
         required: true
@@ -1012,10 +1018,160 @@ paths:
           application/json:
             schema:
               type: object
-              required: [client_txn_id, vehicle_id, amount]
+              required: [plate, vehicle_type]
+              properties:
+                plate: { type: string, example: N 1234 AB }
+                vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+      responses:
+        "201": { description: Dibuat, content: { application/json: { schema: { $ref: "#/components/schemas/UserWallet" } } } }
+        "409": { description: "`wallet_exists`, `wallet_limit_reached`, `vehicle_inactive`, atau `app_registration_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_plate`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/wallets/link-card:
+    post:
+      tags: [user]
+      summary: Hubungkan kartu RFID (dan saldonya) ke akun ini
+      description: |
+        UID dibaca dengan menempelkan kartu ke HP (NFC). Satu kartu hanya bisa terhubung ke satu akun; orang lain
+        bergabung lewat undangan pemiliknya. Jika akun sudah punya saldo di plat yang sama, server membalas
+        `merge_required`; kirim ulang dengan `merge = true` setelah pengguna setuju kedua saldo digabung (tidak
+        bisa dibatalkan). Kartu yang sudah terhubung ke akun ini dibalas 200 tanpa perubahan.
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [card_uid]
+              properties:
+                card_uid: { type: string }
+                merge: { type: boolean, default: false }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserWallet" } } } }
+        "404": { description: "`card_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`card_already_linked`, `merge_required`, `card_limit_reached`, atau `wallet_limit_reached`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`invalid_card_uid`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/user/wallets/{id}/qr:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [user]
+      summary: Buat QR plat baru untuk akun ini
+      description: |
+        QR plat (`PV1.`) menggantikan kartu RFID di app jukir, juga jika dicetak. QR statis dan ditandatangani
+        server; setiap anggota punya QR sendiri. Membuat QR baru membuat QR lama akun ini ditolak.
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
+        "404": { description: "`wallet_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`qr_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    get:
+      tags: [user]
+      summary: Tampilkan QR plat akun ini (langsung aktif sejak saldo dibuat atau undangan diterima)
+      security: [{ userToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/VehicleQR" } } } }
+        "404": { description: "`wallet_not_found` atau `qr_not_active`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`qr_unavailable`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [user]
+      summary: Matikan QR plat akun ini (HP atau cetakan hilang)
+      security: [{ userToken: [] }]
+      responses:
+        "204": { description: Dimatikan }
+        "404": { description: "`wallet_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/wallets/{id}/cards/{card_id}/block:
+    post:
+      tags: [user]
+      summary: Pemilik memblokir satu kartu RFID (kartu hilang)
+      description: Kartu lain, QR, dan saldo tidak terpengaruh.
+      security: [{ userToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: card_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Diblokir }
+        "403": { description: "`owner_only`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`wallet_not_found` atau `card_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`card_already_blocked`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/wallets/{id}/invitations:
+    post:
+      tags: [user]
+      summary: Pemilik membuat kode undangan
+      description: Kode sekali pakai, berlaku 24 jam, dan hanya ditampilkan sekali. Pemilik mengirimkannya sendiri.
+      security: [{ userToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201":
+          description: Dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expires_at]
+                properties:
+                  code: { type: string, example: K7Q2-M9XT-4H }
+                  expires_at: { type: string, format: date-time }
+        "403": { description: "`owner_only`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`wallet_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`member_limit_reached`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/wallets/{id}/members/{member_id}:
+    delete:
+      tags: [user]
+      summary: Keluarkan anggota, atau keluar sendiri
+      description: |
+        Pemilik boleh mengeluarkan siapa pun; anggota hanya dirinya sendiri. QR anggota itu langsung ditolak dan saldo
+        tetap. Pemilik yang menghapus dirinya sendiri menutup saldo itu, hanya boleh jika saldonya Rp0 dan tidak ada
+        kartu aktif, anggota lain, atau pembayaran yang belum selesai (`wallet_in_use`).
+      security: [{ userToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: member_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Dikeluarkan }
+        "403": { description: "`owner_only`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`wallet_not_found` atau `member_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`wallet_in_use`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/user/invitations/accept:
+    post:
+      tags: [user]
+      summary: Terima undangan dan ikut memakai saldo pengundang
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, example: K7Q2-M9XT-4H } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UserWallet" } } } }
+        "404": { description: "`invitation_invalid`: salah, sudah dipakai, atau kedaluwarsa", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`already_member`, `member_limit_reached`, atau `wallet_limit_reached`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/user/topups:
+    post:
+      tags: [user]
+      summary: Beli voucher (top up saldo milik pengguna atau yang dibagikan kepadanya), dummy atau Midtrans
+      description: Sama dengan `POST /v1/public/topups`, tetapi saldonya dipilih dari akun yang login.
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_txn_id, wallet_id, amount]
               properties:
                 client_txn_id: { type: string, format: uuid }
-                vehicle_id: { type: string, format: uuid }
+                wallet_id: { type: string, format: uuid }
                 amount: { type: integer, format: int64, minimum: 10000, maximum: 2000000 }
       responses:
         "200":
@@ -1023,8 +1179,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TopupResult" }
-        "404": { description: "`vehicle_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "`payment_unavailable` atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`wallet_not_found`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`payment_unavailable`, `vehicle_inactive`, atau `client_txn_id_reused`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "`invalid_amount`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "`payment_gateway_error`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
@@ -1099,10 +1255,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [client_txn_id, plate, amount]
+              description: Isi salah satu, `card_uid` atau `qr`. Plat saja tidak cukup karena satu plat bisa punya beberapa saldo.
+              required: [client_txn_id, amount]
               properties:
                 client_txn_id: { type: string, format: uuid, description: Kirim ulang dengan ID yang sama tidak menambah saldo lagi }
-                plate: { type: string, example: N 1234 AB }
+                card_uid: { type: string, description: UID kartu RFID (hex) }
+                qr: { type: string, description: Isi QR plat }
                 amount: { type: integer, format: int64, minimum: 1, maximum: 2000000 }
       responses:
         "200":
@@ -1392,31 +1550,55 @@ components:
       description: Token pengguna (aud = user) dari login OTP, berumur 15 menit. Tidak berlaku di /v1/admin dan /v1/field.
 
   schemas:
-    OwnedVehicle:
+    UserProfile:
       type: object
-      required: [id, plate_no, vehicle_type, balance, qr_active, cards, max_cards]
+      required: [email, phone, wallets]
+      properties:
+        email: { type: string, example: "b***@contoh.com" }
+        phone: { type: [string, "null"], example: "+62813****7890", description: null jika belum diisi }
+        wallets: { type: array, items: { $ref: "#/components/schemas/UserWallet" } }
+    UserWallet:
+      type: object
+      description: Satu saldo = satu kendaraan + pemakainya. Satu plat bisa punya beberapa saldo terpisah.
+      required: [id, plate_no, vehicle_type, active, balance, role, member_id, qr_active, cards, max_cards, members, max_members]
       properties:
         id: { type: string, format: uuid }
         plate_no: { type: string, example: N1234AB }
         vehicle_type: { $ref: "#/components/schemas/VehicleType" }
+        active: { type: boolean, description: false = kendaraan dinonaktifkan Park-On }
         balance: { type: integer, format: int64 }
-        qr_active: { type: boolean }
+        role: { type: string, enum: [owner, member] }
+        member_id: { type: string, format: uuid, description: Keanggotaan akun ini }
+        qr_active: { type: boolean, description: QR milik akun ini aktif }
         max_cards: { type: integer, example: 3 }
         cards:
           type: array
           items:
             type: object
-            required: [id, uid_suffix, status]
+            required: [id, uid_suffix, status, assigned_at]
             properties:
               id: { type: string, format: uuid }
               uid_suffix: { type: string, example: 9F3A, description: 4 karakter terakhir UID kartu }
               status: { type: string, enum: [assigned, blocked, lost] }
               assigned_at: { type: [string, "null"], format: date-time }
+        max_members: { type: integer, example: 10 }
+        members:
+          type: array
+          description: Termasuk akun ini, pemilik dulu. Saldo kartu yang belum terhubung ke akun tidak punya pemilik.
+          items:
+            type: object
+            required: [id, email, role, is_you, joined_at]
+            properties:
+              id: { type: string, format: uuid }
+              email: { type: string, example: "s***@contoh.com" }
+              role: { type: string, enum: [owner, member] }
+              is_you: { type: boolean }
+              joined_at: { type: string, format: date-time }
     VehicleQR:
       type: object
-      required: [vehicle_id, plate_no, qr, qr_version]
+      required: [wallet_id, plate_no, qr, qr_version]
       properties:
-        vehicle_id: { type: string, format: uuid }
+        wallet_id: { type: string, format: uuid }
         plate_no: { type: string }
         qr: { type: string, description: "Isi QR plat, diawali PV1." }
         qr_version: { type: integer }
@@ -1441,8 +1623,12 @@ components:
         expires_at: { type: string, format: date-time, description: "Batas bayar QRIS (hanya saat pending)" }
     PublicVehicle:
       type: object
-      required: [plate, card_suffix]
+      description: |
+        Isi salah satu: `card_uid` (kartu ditempelkan ke HP), `qr` (QR plat dari app atau cetakan), atau sebagai
+        cadangan `plate` + `card_suffix`.
       properties:
+        card_uid: { type: string, description: UID kartu RFID (hex) dari NFC }
+        qr: { type: string, description: "Isi QR plat, diawali PV1." }
         plate: { type: string, example: N 1234 AB }
         card_suffix: { type: string, pattern: "^[0-9A-Fa-f]{4}$", description: 4 karakter terakhir UID kartu RFID }
     Error:
@@ -1465,13 +1651,12 @@ components:
         vehicle_id:
           type: string
           format: uuid
-          description: UUIDv7 dibuat di HP, menjadi ID kendaraan
+          description: UUIDv7 dibuat di HP, menjadi ID kendaraan jika platnya belum terdaftar
         owner_phone:
           type: string
           example: "081234567890"
           description: |
-            Nomor HP pemilik, opsional. Wajib bila pemilik mau memakai QR plat di aplikasi (login OTP dengan
-            nomor ini). Disimpan terenkripsi. Server tanpa `PARKON_DATA_KEY` menolak dengan 409 `phone_storage_unavailable`.
+            Nomor HP pemilik, opsional dan hanya dicatat (tidak memberi akses di aplikasi). Disimpan terenkripsi. Server tanpa `PARKON_DATA_KEY` menolak dengan 409 `phone_storage_unavailable`.
         location_id: { type: string, format: uuid }
         plate:
           type: string
@@ -1495,10 +1680,13 @@ components:
       properties:
         outcome:
           type: string
-          enum: [accepted, plate_registered, card_unavailable, topup_below_minimum, location_inactive, offline_not_allowed,
+          enum: [accepted, vehicle_type_mismatch, vehicle_inactive, card_unavailable, topup_below_minimum, location_inactive, offline_not_allowed,
                  not_clocked_in, clocked_in_elsewhere, attendance_expired, payment_unavailable]
         replayed: { type: boolean }
-        vehicle_id: { type: string, format: uuid }
+        vehicle_id: { type: string, format: uuid, description: Berbeda dari permintaan jika plat sudah terdaftar }
+        wallet_id: { type: string, format: uuid }
+        existing_vehicle: { type: boolean, description: Plat sudah terdaftar; kartu ini punya saldo sendiri }
+        vehicle_type: { $ref: "#/components/schemas/VehicleType", description: Jenis yang tercatat, diisi jika `vehicle_type_mismatch` }
         plate_no: { type: string, example: N1234AB }
         card_id: { type: string, format: uuid }
         card_price: { type: integer, format: int64, description: Harga kartu }
@@ -1585,8 +1773,9 @@ components:
         status: { type: string, enum: [active, disputed, inactive] }
         card_uid: { type: [string, "null"] }
         card_status: { type: [string, "null"] }
-        balance: { type: [integer, "null"], format: int64 }
-        registered_location_id: { type: string, format: uuid }
+        balance: { type: [integer, "null"], format: int64, description: Jumlah semua saldo aktif plat ini }
+        wallet_count: { type: integer, description: Banyaknya saldo aktif di plat ini }
+        registered_location_id: { type: [string, "null"], format: uuid, description: null jika ditambahkan pengguna lewat app dan belum didaftarkan petugas }
         registered_at: { type: string, format: date-time }
 
     CashSummaryRow:
@@ -1622,7 +1811,7 @@ components:
         price: { type: integer, format: int64 }
         payment_provider: { type: string, enum: [dummy, midtrans], description: dummy = tidak ada uang sungguhan }
         qr: { type: string, description: "Isi QR karcis: tautan halaman karcis digital + `#` + token, atau token saja" }
-        payment_id: { type: string, format: uuid, description: "Hanya karcis web lewat payment gateway yang belum terbit" }
+        payment_id: { type: string, format: uuid, description: "Hanya karcis lewat payment gateway yang belum terbit" }
         payment_qr_string: { type: string, description: "Isi QRIS yang harus dibayar, bukan QR karcis (hanya saat payment_pending)" }
         payment_qr_url: { type: string, format: uri, description: "Gambar QRIS dari gateway (hanya saat payment_pending, opsional)" }
         payment_expires_at: { type: string, format: date-time, description: "Batas bayar QRIS (hanya saat payment_pending)" }

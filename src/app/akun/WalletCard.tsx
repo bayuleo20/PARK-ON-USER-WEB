@@ -1,36 +1,37 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Card, Collapse, Divider, Flex, List, Popconfirm, Statistic, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Collapse, Divider, Flex, List, Popconfirm, Statistic, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { formatPlate, VEHICLE_LABEL } from "@/lib/format";
+import { Members } from "./Members";
 import { PlateQRButton, PlateQRManage } from "./PlateQR";
 import { TopupModal } from "./TopupModal";
 
-type Vehicle = Schemas["OwnedVehicle"];
+type Wallet = Schemas["UserWallet"];
 
-const CARD_STATUS: Record<Vehicle["cards"][number]["status"], { color: string; text: string }> = {
+const CARD_STATUS: Record<Wallet["cards"][number]["status"], { color: string; text: string }> = {
   assigned: { color: "green", text: "Aktif" },
   blocked: { color: "red", text: "Diblokir" },
   lost: { color: "red", text: "Hilang" },
 };
 
 /**
- * Satu kendaraan milik pemilik. Yang sering dipakai (saldo, QR, isi saldo) tampil besar;
- * yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan di "Kelola kartu dan QR".
+ * Satu saldo untuk satu kendaraan. Yang sering dipakai (saldo, QR, isi saldo) tampil besar;
+ * yang jarang dan berisiko (ganti/matikan QR, blokir kartu, anggota) disimpan di "Kelola".
  */
-export function VehicleCard({ vehicle: v }: { vehicle: Vehicle }) {
+export function WalletCard({ wallet: v }: { wallet: Wallet }) {
   const qc = useQueryClient();
   const { message } = App.useApp();
   const [topup, setTopup] = useState(false);
 
   const block = useMutation({
     mutationFn: (cardId: string) =>
-      unwrap(api.POST("/v1/user/vehicles/{id}/cards/{card_id}/block", { params: { path: { id: v.id, card_id: cardId } } })),
+      unwrap(api.POST("/v1/user/wallets/{id}/cards/{card_id}/block", { params: { path: { id: v.id, card_id: cardId } } })),
     onSuccess: () => {
-      message.success("Kartu diblokir dan tidak bisa dipakai lagi. Saldo tetap aman di plat.");
+      message.success("Kartu diblokir dan tidak bisa dipakai lagi. Saldo tetap aman.");
       qc.invalidateQueries({ queryKey: ["user-me"] });
     },
     onError: (e) => message.error(e.message),
@@ -49,10 +50,11 @@ export function VehicleCard({ vehicle: v }: { vehicle: Vehicle }) {
         </span>
       }
     >
-      <Statistic title="Saldo parkir" value={v.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
+      {!v.active && <Alert type="error" showIcon message="Kendaraan ini dinonaktifkan. Hubungi CS Park-On." style={{ marginBottom: 12 }} />}
+      <Statistic title={v.members.length > 1 ? `Saldo bersama (${v.members.length} orang)` : "Saldo parkir"} value={v.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
       <Flex gap={8} style={{ marginTop: 12 }}>
         <div style={{ flex: 1 }}>
-          <PlateQRButton vehicleId={v.id} plateNo={v.plate_no} active={v.qr_active} />
+          <PlateQRButton walletId={v.id} plateNo={v.plate_no} active={v.qr_active} />
         </div>
         <Button size="large" style={{ flex: 1 }} type={v.qr_active ? "default" : "primary"} onClick={() => setTopup(true)}>
           Isi saldo
@@ -65,18 +67,20 @@ export function VehicleCard({ vehicle: v }: { vehicle: Vehicle }) {
         items={[
           {
             key: "manage",
-            label: <Typography.Text strong>Kelola kartu dan QR</Typography.Text>,
+            label: <Typography.Text strong>Kelola</Typography.Text>,
             children: (
               <>
-                <PlateQRManage vehicleId={v.id} active={v.qr_active} />
+                <PlateQRManage walletId={v.id} active={v.qr_active} />
                 <Divider plain orientation="left">
                   Kartu ({active} dari {v.max_cards} aktif)
                 </Divider>
                 <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-                  Kartu hilang? Tekan Blokir supaya tidak bisa dipakai orang lain.
+                  {v.role === "owner"
+                    ? "Kartu hilang? Tekan Blokir supaya tidak bisa dipakai orang lain."
+                    : "Kartu hilang? Minta pemilik saldo memblokirnya."}
                 </Typography.Paragraph>
                 {v.cards.length === 0 ? (
-                  <Typography.Text type="secondary">Belum ada kartu. Kartu didaftarkan di petugas parkir.</Typography.Text>
+                  <Typography.Text type="secondary">Belum ada kartu. Punya kartu? Hubungkan dari app Park-On dengan menempelkannya ke HP.</Typography.Text>
                 ) : (
                   <List
                     size="small"
@@ -84,12 +88,12 @@ export function VehicleCard({ vehicle: v }: { vehicle: Vehicle }) {
                     renderItem={(c) => (
                       <List.Item
                         actions={
-                          c.status === "assigned"
+                          c.status === "assigned" && v.role === "owner"
                             ? [
                                 <Popconfirm
                                   key="block"
                                   title="Blokir kartu ini?"
-                                  description="Kartu yang diblokir tidak bisa dipakai lagi. Saldo tetap aman di plat."
+                                  description="Kartu yang diblokir tidak bisa dipakai lagi. Saldo tetap aman."
                                   okText="Blokir"
                                   cancelText="Batal"
                                   okButtonProps={{ danger: true }}
@@ -112,12 +116,13 @@ export function VehicleCard({ vehicle: v }: { vehicle: Vehicle }) {
                     )}
                   />
                 )}
+                <Members wallet={v} />
               </>
             ),
           },
         ]}
       />
-      <TopupModal open={topup} vehicle={v} onClose={() => setTopup(false)} />
+      <TopupModal open={topup} wallet={v} onClose={() => setTopup(false)} />
     </Card>
   );
 }

@@ -7,8 +7,8 @@ import { apiBaseUrl, backendUnreachable, clientHeaders, setSessionCookies, type 
  */
 export async function POST(req: NextRequest) {
   const input = await req.json().catch(() => null);
-  if (!input || typeof input.phone !== "string" || typeof input.code !== "string") {
-    return NextResponse.json({ code: "invalid_body", message: "Nomor HP dan kode wajib diisi" }, { status: 400 });
+  if (!input || typeof input.email !== "string" || typeof input.code !== "string") {
+    return NextResponse.json({ code: "invalid_body", message: "Email dan kode wajib diisi" }, { status: 400 });
   }
 
   let res: Response;
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     res = await fetch(`${apiBaseUrl()}/v1/user/otp/verify`, {
       method: "POST",
       headers: { "content-type": "application/json", ...clientHeaders(req) },
-      body: JSON.stringify({ phone: input.phone.trim(), code: input.code.trim() }),
+      body: JSON.stringify({ email: input.email.trim(), code: input.code.trim() }),
       cache: "no-store",
     });
   } catch {

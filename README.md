@@ -14,17 +14,17 @@ Aturan untuk engineer dan AI agent: [AGENTS.md](AGENTS.md).
 | `/` beranda, daftar karcis yang dibeli di HP ini | Tidak | - |
 | `/karcis/beli` beli karcis harian (lokasi, jenis, tanggal, plat) | Tidak | `GET /v1/public/locations`, `GET /v1/public/tickets/quote`, `POST /v1/public/tickets`, `GET /v1/public/payments/{id}` |
 | `/karcis#<token>` karcis dan statusnya | Tidak | `POST /v1/public/tickets/view` |
-| `/saldo` cek saldo (plat + 4 karakter akhir kartu) | Tidak | `POST /v1/public/balance` |
-| `/isi-saldo` isi saldo (plat + 4 karakter akhir kartu) | Tidak | `POST /v1/public/topups`, `GET /v1/public/payments/{id}` |
-| `/masuk` masuk dengan OTP nomor HP pemilik | - | `POST /v1/user/otp/request`, `/otp/verify` |
-| `/akun` kendaraan, saldo, isi saldo, QR plat (buat, ganti, matikan), blokir kartu | Ya | `GET /v1/user/me`, `/v1/user/vehicles/{id}/qr`, `/cards/{card_id}/block`, `POST /v1/user/topups` |
+| `/saldo` cek saldo (QR kendaraan; cadangan plat + 4 karakter akhir kartu) | Tidak | `POST /v1/public/balance` |
+| `/isi-saldo` isi saldo (sama) | Tidak | `POST /v1/public/balance`, `POST /v1/public/topups`, `GET /v1/public/payments/{id}` |
+| `/masuk` masuk atau daftar dengan OTP email | - | `POST /v1/user/otp/request`, `/otp/verify` |
+| `/akun` tambah kendaraan, saldo, isi saldo, QR, undangan dan anggota, blokir kartu, nomor HP | Ya | `/v1/user/me`, `/v1/user/wallets/...`, `/v1/user/invitations/accept`, `POST /v1/user/topups` |
 
 Pembayaran mengikuti backend `PARKON_ONLINE_PAYMENT_PROVIDER`: `dummy` (langsung lunas) atau `midtrans` (QRIS, masih sandbox).
-OTP masih dummy (`PARKON_OTP_PROVIDER=dummy`).
+Kode OTP mengikuti backend `PARKON_OTP_PROVIDER`: `dummy` (tampil di layar) atau `smtp` (email).
 
 ## Menjalankan
 
-Butuh Node.js 20+ dan backend Park-On (OpenAPI 0.15.0 atau lebih baru).
+Butuh Node.js 20+ dan backend Park-On (OpenAPI 0.17.0 atau lebih baru).
 
 ```
 cp .env.example .env.local   # isi PARKON_API_URL

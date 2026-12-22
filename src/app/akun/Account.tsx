@@ -6,8 +6,9 @@ import { Alert, Button, Empty, Flex, Skeleton, Typography } from "antd";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, unwrap } from "@/api/client";
-import { formatPhone } from "@/lib/phone";
-import { VehicleCard } from "./VehicleCard";
+import { AddWallet } from "./AddWallet";
+import { Phone } from "./Phone";
+import { WalletCard } from "./WalletCard";
 
 export const ME_KEY = ["user-me"];
 
@@ -29,16 +30,19 @@ export function Account() {
   return (
     <Flex vertical gap={16}>
       <Flex justify="space-between" align="center">
-        <Typography.Text type="secondary">{formatPhone(me.data.phone)}</Typography.Text>
+        <Typography.Text type="secondary">{me.data.email}</Typography.Text>
         <Button icon={<LogoutOutlined />} loading={leaving} onClick={logout}>
           Keluar dari akun
         </Button>
       </Flex>
-      {me.data.vehicles.length === 0 ? (
-        <Empty description="Belum ada kendaraan dengan nomor HP ini. Nomor HP pemilik dicatat petugas atau merchant saat kendaraan didaftarkan." />
+      {!me.data.phone && <Phone phone={null} />}
+      {me.data.wallets.length === 0 ? (
+        <Empty description="Belum ada kendaraan. Tambah kendaraan Anda untuk parkir pakai QR di HP." />
       ) : (
-        me.data.vehicles.map((v) => <VehicleCard key={v.id} vehicle={v} />)
+        me.data.wallets.map((w) => <WalletCard key={w.id} wallet={w} />)
       )}
+      <AddWallet first={me.data.wallets.length === 0} />
+      {me.data.phone && <Phone phone={me.data.phone} />}
     </Flex>
   );
 }

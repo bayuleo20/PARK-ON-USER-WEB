@@ -18,8 +18,12 @@ const PUBLIC: RegExp[] = [
 const USER: RegExp[] = [
   /^v1\/user\/me$/,
   /^v1\/user\/topups$/,
-  /^v1\/user\/vehicles\/[0-9a-f-]{36}\/qr$/,
-  /^v1\/user\/vehicles\/[0-9a-f-]{36}\/cards\/[0-9a-f-]{36}\/block$/,
+  /^v1\/user\/wallets$/,
+  /^v1\/user\/wallets\/[0-9a-f-]{36}\/qr$/,
+  /^v1\/user\/wallets\/[0-9a-f-]{36}\/cards\/[0-9a-f-]{36}\/block$/,
+  /^v1\/user\/wallets\/[0-9a-f-]{36}\/invitations$/,
+  /^v1\/user\/wallets\/[0-9a-f-]{36}\/members\/[0-9a-f-]{36}$/,
+  /^v1\/user\/invitations\/accept$/,
 ];
 
 export type RouteKind = "public" | "user" | null;

@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCardOutlined, RightOutlined, TagOutlined } from "@ant-design/icons";
+import { QrcodeOutlined, RightOutlined, TagOutlined, UserOutlined } from "@ant-design/icons";
 import { Card, Flex, Typography } from "antd";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -8,7 +8,7 @@ import { Shell } from "@/components/Shell";
 import { SavedTickets } from "@/components/SavedTickets";
 import { BRAND } from "@/lib/theme";
 
-/** Pilihan besar di beranda: satu untuk pengunjung, satu untuk pemilik kartu. */
+/** Pilihan besar di beranda. Sama dengan app pengguna. */
 function Choice({ href, icon, title, text, primary }: { href: string; icon: ReactNode; title: string; text: string; primary?: boolean }) {
   return (
     <Link href={href}>
@@ -50,9 +50,15 @@ export default function Home() {
         />
         <Choice
           href="/kartu"
-          icon={<CreditCardOutlined />}
-          title={"Saya punya kartu Park\u2011On"}
-          text="Cek saldo, isi saldo, atau tampilkan QR kendaraan."
+          icon={<QrcodeOutlined />}
+          title="Saya punya kartu atau QR"
+          text="Cek saldo dan isi saldo tanpa akun."
+        />
+        <Choice
+          href="/akun"
+          icon={<UserOutlined />}
+          title="Masuk atau daftar akun"
+          text="Tambah kendaraan sendiri dan parkir pakai QR di HP, tanpa kartu."
         />
       </Flex>
     </Shell>
