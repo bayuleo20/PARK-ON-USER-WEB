@@ -20,7 +20,12 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
   dan dimatikan. Kartu yang hilang diblokir dari akun.
 - Karcis sekali beli **tidak punya saldo dan tidak bisa diisi**. QR karcis hanya menunjukkan status karcis.
 - Pengguna tidak bisa mendaftarkan kendaraan atau kartu dari web; itu di petugas atau merchant.
-- Pembayaran dan OTP masih **dummy**. Teks "Uji coba" di form pembayaran dihapus saat payment gateway nyata dipasang.
+- Pembayaran online (isi saldo, karcis) lewat QRIS Midtrans, masih **sandbox**; OTP masih **dummy**. Teks "Uji coba" di
+  form pembayaran dihapus saat Midtrans production dipasang.
+- Berhasil atau tidaknya pembayaran hanya dari server (`QrisPayment` memantau `GET /v1/public/payments/{id}`). Jangan
+  menulis "berhasil" sebelum `paid`. Setelah lunas, permintaan awal dikirim ulang untuk mengambil karcis atau saldo.
+- Pembelian karcis yang belum dibayar disimpan di `localStorage` (`src/lib/ticketOrder.ts`) sampai karcisnya tersimpan,
+  karena pembeli pindah ke aplikasi e-wallet dan halaman bisa dimuat ulang.
 
 ## Stack
 

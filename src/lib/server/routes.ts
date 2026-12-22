@@ -9,6 +9,7 @@ const PUBLIC: RegExp[] = [
   /^v1\/public\/tickets\/quote$/,
   /^v1\/public\/tickets$/,
   /^v1\/public\/tickets\/view$/,
+  /^v1\/public\/payments\/[0-9a-f-]{36}$/,
   /^v1\/public\/balance$/,
   /^v1\/public\/topups$/,
   /^v1\/user\/otp\/request$/,

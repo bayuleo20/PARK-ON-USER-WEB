@@ -7,6 +7,7 @@ describe("routeKind", () => {
   it("jalur publik tanpa login", () => {
     expect(routeKind("v1/public/locations")).toBe("public");
     expect(routeKind("v1/public/tickets")).toBe("public");
+    expect(routeKind(`v1/public/payments/${id}`)).toBe("public");
     expect(routeKind("v1/user/otp/request")).toBe("public");
   });
 
@@ -17,7 +18,7 @@ describe("routeKind", () => {
   });
 
   it("menolak jalur lain, termasuk login dan refresh", () => {
-    for (const p of ["v1/admin/locations", "v1/user/otp/verify", "v1/user/refresh", "v1/user/logout", "v1/field/cards", "v1/user/vehicles/../me"]) {
+    for (const p of ["v1/admin/locations", "v1/user/otp/verify", "v1/user/refresh", "v1/user/logout", "v1/field/cards", "v1/public/payments", "v1/payments/webhooks/midtrans", "v1/user/vehicles/../me"]) {
       expect(routeKind(p)).toBeNull();
     }
   });

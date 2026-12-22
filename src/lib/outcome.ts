@@ -5,6 +5,8 @@ export const TICKET_OUTCOME_TEXT: Record<string, string> = {
   tariff_not_configured: "Tarif untuk jenis kendaraan ini belum diatur di lokasi ini.",
   tariff_unsupported: "Karcis harian tidak tersedia untuk tarif di lokasi ini.",
   payment_unavailable: "Pembayaran online belum tersedia. Silakan beli karcis ke petugas parkir.",
+  payment_failed: "Pembayaran tidak berhasil dibuat. Tekan bayar sekali lagi.",
+  payment_expired: "Waktu pembayaran habis. Tekan bayar sekali lagi.",
   ticket_unavailable: "Karcis tidak bisa dijual saat ini. Coba lagi nanti.",
 };
 
