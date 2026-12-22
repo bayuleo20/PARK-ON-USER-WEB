@@ -3,12 +3,14 @@
 import { useMutation } from "@tanstack/react-query";
 import { Alert, Button, Card, Flex, Form, Result } from "antd";
 import Link from "next/link";
-import { useRef } from "react";
-import { api, unwrap } from "@/api/client";
+import { useRef, useState } from "react";
+import { api, unwrap, type Schemas } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
 import { TrialPaymentNote } from "@/components/Note";
+import { QrisPayment } from "@/components/QrisPayment";
 import { VehicleFields } from "@/components/VehicleFields";
 import { cleanPlate, formatPlate, rupiah } from "@/lib/format";
+import { needsNewPayment, requireUsableTopup, topupQris } from "@/lib/topup";
 import { newId } from "@/lib/uuid";
 
 type Values = { plate: string; card_suffix: string; amount: number };
@@ -18,19 +20,48 @@ export function TopupForm() {
   // Kunci idempoten per isi form: tekan ulang setelah jaringan putus tidak mengisi dua kali.
   const pending = useRef<{ key: string; id: string } | null>(null);
 
+  const [paid, setPaid] = useState<Schemas["TopupResult"] | null>(null);
+
   const topup = useMutation({
     mutationFn: (v: Values) => {
       const body = { plate: cleanPlate(v.plate), card_suffix: v.card_suffix, amount: v.amount };
       const key = JSON.stringify(body);
       if (pending.current?.key !== key) pending.current = { key, id: newId() };
-      return unwrap(api.POST("/v1/public/topups", { body: { ...body, client_txn_id: pending.current.id } }));
+      return unwrap(api.POST("/v1/public/topups", { body: { ...body, client_txn_id: pending.current.id } })).then(requireUsableTopup);
     },
-    onSuccess: () => {
-      pending.current = null;
+    onSuccess: (r) => {
+      if (r.status === "paid") setPaid(r);
+    },
+    onError: (e) => {
+      if (needsNewPayment(e)) pending.current = null;
     },
   });
 
-  const r = topup.data;
+  function restart() {
+    pending.current = null;
+    setPaid(null);
+    topup.reset();
+  }
+
+  const waiting = topup.data;
+  if (!paid && waiting?.status === "pending") {
+    return (
+      <QrisPayment
+        key={waiting.payment_id}
+        payment={topupQris(waiting)}
+        onRestart={restart}
+        onPaid={async () => {
+          // Permintaan yang sama persis: server mengembalikan saldo terbaru, bukan pembayaran baru.
+          const { key, id } = pending.current!;
+          const r = await unwrap(api.POST("/v1/public/topups", { body: { ...JSON.parse(key), client_txn_id: id } }));
+          if (r.status !== "paid") throw new Error("Saldo belum diperbarui. Coba lagi sebentar.");
+          setPaid(r);
+        }}
+      />
+    );
+  }
+
+  const r = paid;
   if (r) {
     return (
       <Card>
@@ -47,7 +78,7 @@ export function TopupForm() {
               <Button
                 size="large"
                 onClick={() => {
-                  topup.reset();
+                  restart();
                   form.resetFields();
                 }}
               >

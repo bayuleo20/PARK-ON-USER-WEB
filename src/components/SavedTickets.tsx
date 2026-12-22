@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatPlate } from "@/lib/format";
 import { loadTickets, ticketHref, upcomingTickets, type SavedTicket } from "@/lib/tickets";
+import { loadTicketOrder } from "@/lib/ticketOrder";
 import { BRAND } from "@/lib/theme";
 
 function dayLabel(useDate: string): string {
@@ -22,13 +23,36 @@ function dayLabel(useDate: string): string {
  */
 export function SavedTickets() {
   const [items, setItems] = useState<SavedTicket[]>([]);
-  useEffect(() => setItems(upcomingTickets(loadTickets(), dayjs().format("YYYY-MM-DD"))), []);
-  if (!items.length) return null;
+  const [unpaidPlate, setUnpaidPlate] = useState<string>();
+  useEffect(() => {
+    setItems(upcomingTickets(loadTickets(), dayjs().format("YYYY-MM-DD")));
+    setUnpaidPlate(loadTicketOrder()?.body.plate);
+  }, []);
+  if (!items.length && !unpaidPlate) return null;
   return (
     <Flex vertical gap={8} style={{ marginBottom: 20 }}>
-      <Typography.Title level={4} style={{ margin: 0 }}>
-        Karcis saya
-      </Typography.Title>
+      {unpaidPlate && (
+        <Link href="/karcis/beli">
+          <Card size="small" style={{ borderColor: BRAND.accent, borderWidth: 2 }}>
+            <Flex align="center" gap={12}>
+              <Flex vertical style={{ flex: 1 }}>
+                <Typography.Text strong>Pembayaran karcis belum selesai</Typography.Text>
+                <Typography.Text type="secondary" className="mono">
+                  {formatPlate(unpaidPlate)}
+                </Typography.Text>
+              </Flex>
+              <Typography.Text strong style={{ color: BRAND.brand }}>
+                Lanjutkan <RightOutlined />
+              </Typography.Text>
+            </Flex>
+          </Card>
+        </Link>
+      )}
+      {items.length > 0 && (
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          Karcis saya
+        </Typography.Title>
+      )}
       {items.map((t) => (
         <Link key={t.qr} href={ticketHref(t.qr)}>
           <Card size="small" style={{ borderColor: BRAND.brand, borderWidth: 2 }}>

@@ -6,14 +6,17 @@ import { Alert, App, Button, Card, DatePicker, Flex, Input, Progress, Skeleton, 
 import dayjs, { type Dayjs } from "dayjs";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, unwrap } from "@/api/client";
+import { api, unwrap, type Schemas } from "@/api/client";
 import { TrialPaymentNote, Note } from "@/components/Note";
 import { CheckoutNotice } from "@/components/CheckoutNotice";
 import { PlateInput, PlateView } from "@/components/PlateInput";
+import { QrisPayment } from "@/components/QrisPayment";
 import { cleanPlate, formatPlate, rupiah, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType } from "@/lib/format";
 import { ticketOutcomeText } from "@/lib/outcome";
 import { BRAND } from "@/lib/theme";
 import { saveTicket, ticketHref } from "@/lib/tickets";
+import { clearTicketOrder, loadTicketOrder, saveTicketOrder, type TicketOrder } from "@/lib/ticketOrder";
+import { needsNewPayment } from "@/lib/topup";
 import { newId } from "@/lib/uuid";
 
 /** Karcis bisa dibeli untuk hari ini sampai 30 hari ke depan (backend tetap memvalidasi). */
@@ -75,6 +78,9 @@ export function BuyTicketForm() {
   const [pickDate, setPickDate] = useState(false);
   const [plateRaw, setPlateRaw] = useState("");
   const [search, setSearch] = useState("");
+  // Pembelian yang menunggu dibayar, termasuk yang tertinggal saat halaman dimuat ulang.
+  const [order, setOrder] = useState<TicketOrder | null>(null);
+  useEffect(() => setOrder(loadTicketOrder()), []);
   const date = useDate?.format("YYYY-MM-DD");
   const plate = cleanPlate(plateRaw);
 
@@ -122,23 +128,50 @@ export function BuyTicketForm() {
   const q = quote.data;
   const accepted = q?.outcome === "accepted" && q.price !== undefined;
 
+  function openTicket(r: Schemas["TicketIssueResult"], body: TicketOrder["body"]) {
+    // Simpan karcisnya dulu, baru hapus pesanan: karcis yang sudah dibayar tidak boleh hilang.
+    saveTicket({ qr: r.qr!, plate_no: r.plate_no ?? body.plate, use_date: r.use_date ?? body.use_date, area_name: r.area_name, vehicle_type: body.vehicle_type });
+    clearTicketOrder();
+    pending.current = null;
+    router.push(ticketHref(r.qr!));
+  }
+
   const buy = useMutation({
     mutationFn: async () => {
-      const body = { location_id: locationId!, plate, vehicle_type: vehicleType!, use_date: date! };
-      const key = JSON.stringify(body);
+      const fields = { location_id: locationId!, plate, vehicle_type: vehicleType!, use_date: date! };
+      const key = JSON.stringify(fields);
       if (pending.current?.key !== key) pending.current = { key, id: newId() };
-      return unwrap(api.POST("/v1/public/tickets", { body: { ...body, ticket_id: pending.current.id } }));
+      const body = { ...fields, ticket_id: pending.current.id };
+      return { body, r: await unwrap(api.POST("/v1/public/tickets", { body })) };
     },
-    onSuccess: (r) => {
-      if (r.outcome !== "accepted" || !r.qr) {
-        message.error(ticketOutcomeText(r.outcome));
+    onSuccess: ({ body, r }) => {
+      if (r.outcome === "accepted" && r.qr) {
+        openTicket(r, body);
+        return;
+      }
+      if (r.outcome === "payment_pending" && r.payment_id && r.payment_qr_string) {
+        const o: TicketOrder = {
+          body,
+          area_name: r.area_name,
+          payment: {
+            payment_id: r.payment_id,
+            amount: r.price ?? 0,
+            qr_string: r.payment_qr_string,
+            qr_url: r.payment_qr_url,
+            expires_at: r.payment_expires_at,
+          },
+        };
+        saveTicketOrder(o);
+        setOrder(o);
         return;
       }
       pending.current = null;
-      saveTicket({ qr: r.qr, plate_no: r.plate_no ?? plate, use_date: r.use_date ?? date!, area_name: r.area_name, vehicle_type: vehicleType });
-      router.push(ticketHref(r.qr));
+      message.error(ticketOutcomeText(r.outcome));
     },
-    onError: (e) => message.error(e.message),
+    onError: (e) => {
+      if (needsNewPayment(e)) pending.current = null;
+      message.error(e.message);
+    },
   });
 
   const next = () => setStep((s) => Math.min(4, s + 1) as Step);
@@ -158,6 +191,33 @@ export function BuyTicketForm() {
       <Alert type="warning" showIcon message={ticketOutcomeText(q.outcome)} />
     )
   );
+
+  if (order) {
+    return (
+      <Flex vertical gap={16}>
+        <PlateView plate={formatPlate(cleanPlate(order.body.plate))} />
+        <Typography.Text style={{ textAlign: "center" }}>
+          Karcis {VEHICLE_LABEL[order.body.vehicle_type]} · {dayjs(order.body.use_date).format("dddd, D MMMM YYYY")}
+          {order.area_name ? ` · ${order.area_name}` : ""}
+        </Typography.Text>
+        <QrisPayment
+          key={order.payment.payment_id}
+          payment={order.payment}
+          onRestart={() => {
+            clearTicketOrder();
+            pending.current = null;
+            setOrder(null);
+          }}
+          onPaid={async () => {
+            // Permintaan yang sama persis: server mengembalikan karcis yang sudah dibayar.
+            const r = await unwrap(api.POST("/v1/public/tickets", { body: order.body }));
+            if (r.outcome !== "accepted" || !r.qr) throw new Error("Karcis belum terbit. Coba lagi sebentar.");
+            openTicket(r, order.body);
+          }}
+        />
+      </Flex>
+    );
+  }
 
   return (
     <Flex vertical gap={16}>
