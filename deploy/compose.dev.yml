@@ -10,6 +10,8 @@ services:
       dockerfile: Dockerfile
       args:
         PARKON_WEB_VERSION: ${PARKON_WEB_VERSION:-dev}
+        # Dev server memakai Midtrans sandbox: tampilkan tautan gambar QR untuk simulator.
+        NEXT_PUBLIC_PARKON_PAYMENT_SANDBOX: ${NEXT_PUBLIC_PARKON_PAYMENT_SANDBOX:-1}
     image: parkon-user-web:dev
     network_mode: host
     restart: unless-stopped

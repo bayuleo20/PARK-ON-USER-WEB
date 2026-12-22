@@ -1937,10 +1937,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Beli voucher (top up saldo) tanpa login, pembayaran dummy
+         * Beli voucher (top up saldo) tanpa login
          * @description Nominal 10.000 sampai 2.000.000 (minimum masih asumsi). Pembayaran dan ledger dicatat di tenant tempat
-         *     kendaraan didaftarkan. Hanya jalan dengan `PARKON_PAYMENT_PROVIDER=dummy`; gateway sungguhan nanti membuat
-         *     pembayaran pending dan menambah saldo dari webhook. `client_txn_id` dibuat browser; kirim ulang = balasan sama.
+         *     kendaraan didaftarkan. `client_txn_id` dibuat browser; kirim ulang = pembayaran yang sama.
+         *
+         *     Penyedia mengikuti `PARKON_ONLINE_PAYMENT_PROVIDER`:
+         *     * `dummy`: langsung `paid`, saldo langsung bertambah.
+         *     * `midtrans`: `pending` + QRIS dinamis (berlaku 15 menit). Kirim ulang permintaan yang sama untuk cek
+         *       status; server menanyakan status ke Midtrans, jadi saldo bertambah meski webhook tidak sampai.
          */
         post: {
             parameters: {
@@ -1960,27 +1964,13 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Lunas (dummy) */
+                /** @description Lunas (dummy), menunggu pembayaran, gagal, atau kedaluwarsa */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            /** Format: uuid */
-                            payment_id: string;
-                            replayed: boolean;
-                            plate_no: string;
-                            /** Format: int64 */
-                            amount: number;
-                            /**
-                             * Format: int64
-                             * @description Saldo setelah top up
-                             */
-                            balance: number;
-                            /** @example dummy */
-                            payment_provider: string;
-                        };
+                        "application/json": components["schemas"]["TopupResult"];
                     };
                 };
                 400: components["responses"]["Error"];
@@ -2012,6 +2002,80 @@ export interface paths {
                     };
                 };
                 429: components["responses"]["RateLimited"];
+                /** @description `payment_gateway_error`: gateway tidak bisa dihubungi. Kirim ulang dengan client_txn_id sama (status jadi failed jika QRIS gagal dibuat) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/webhooks/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Notifikasi payment gateway (webhook Midtrans)
+         * @description Tanpa login. Semua notifikasi disimpan di `payment.webhook_event`. Tanda tangan Midtrans
+         *     (`signature_key` = SHA512(order_id + status_code + gross_amount + server key)) wajib sah; setelah itu status
+         *     tetap ditanyakan ulang ke API Midtrans, jadi isi notifikasi tidak dipercaya. Order yang tidak dikenal dibalas 200
+         *     (mis. tombol tes di dashboard). Error lain dibalas non-2xx supaya Midtrans mengirim ulang.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    provider: "midtrans";
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Diterima */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                /** @description `invalid_signature` */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Webhook penyedia ini tidak aktif */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -2495,7 +2559,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Beli voucher (top up saldo plat milik pengguna), pembayaran dummy
+         * Beli voucher (top up saldo plat milik pengguna), dummy atau Midtrans
          * @description Sama dengan `POST /v1/public/topups`, tetapi plat dipilih dari kendaraan milik nomor HP yang login.
          */
         post: {
@@ -2518,23 +2582,13 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Lunas (dummy) */
+                /** @description Lunas (dummy), menunggu pembayaran, gagal, atau kedaluwarsa */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            /** Format: uuid */
-                            payment_id: string;
-                            replayed: boolean;
-                            plate_no: string;
-                            /** Format: int64 */
-                            amount: number;
-                            /** Format: int64 */
-                            balance: number;
-                            payment_provider: string;
-                        };
+                        "application/json": components["schemas"]["TopupResult"];
                     };
                 };
                 /** @description `vehicle_not_found` */
@@ -2557,6 +2611,15 @@ export interface paths {
                 };
                 /** @description `invalid_amount` */
                 422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `payment_gateway_error` */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3622,6 +3685,42 @@ export interface components {
             /** @description Isi QR plat, diawali PV1. */
             qr: string;
             qr_version: number;
+        };
+        TopupResult: {
+            /**
+             * Format: uuid
+             * @description Juga order_id di Midtrans
+             */
+            payment_id: string;
+            replayed: boolean;
+            plate_no: string;
+            /** Format: int64 */
+            amount: number;
+            /**
+             * Format: int64
+             * @description Saldo saat ini. Baru bertambah setelah status paid
+             */
+            balance: number;
+            /** @enum {string} */
+            payment_provider: "dummy" | "midtrans";
+            /**
+             * @description paid = saldo sudah bertambah. pending = tampilkan QRIS dan kirim ulang permintaan yang sama (client_txn_id sama)
+             *     setiap beberapa detik untuk cek status. failed/expired = buat top up baru dengan client_txn_id baru.
+             * @enum {string}
+             */
+            status: "paid" | "pending" | "failed" | "expired";
+            /** @description Isi QRIS untuk dirender jadi gambar QR (hanya saat pending) */
+            qr_string?: string;
+            /**
+             * Format: uri
+             * @description Gambar QR dari gateway (hanya saat pending, opsional)
+             */
+            qr_url?: string;
+            /**
+             * Format: date-time
+             * @description Batas bayar QRIS (hanya saat pending)
+             */
+            expires_at?: string;
         };
         PublicVehicle: {
             /** @example N 1234 AB */

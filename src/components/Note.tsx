@@ -16,11 +16,14 @@ export function Note({ children, center, style }: { children: ReactNode; center?
   );
 }
 
-/** Catatan pembayaran simulasi. Dihapus saat payment gateway nyata dipasang. */
+/**
+ * Catatan pembayaran uji coba (simulasi atau sandbox payment gateway, belum uang sungguhan).
+ * Dihapus saat payment gateway production dipasang.
+ */
 export function TrialPaymentNote({ extra }: { extra?: ReactNode }) {
   return (
     <Note>
-      Uji coba: pembayaran masih simulasi dan langsung dianggap lunas.{extra ? <> {extra}</> : null}
+      Uji coba: pembayaran belum memakai uang sungguhan.{extra ? <> {extra}</> : null}
     </Note>
   );
 }

@@ -20,7 +20,12 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
   dan dimatikan. Kartu yang hilang diblokir dari akun.
 - Karcis sekali beli **tidak punya saldo dan tidak bisa diisi**. QR karcis hanya menunjukkan status karcis.
 - Pengguna tidak bisa mendaftarkan kendaraan atau kartu dari web; itu di petugas atau merchant.
-- Pembayaran dan OTP masih **dummy**. Teks "Uji coba" di form pembayaran dihapus saat payment gateway nyata dipasang.
+- OTP masih **dummy**. Payment gateway: **Midtrans** (Bayu 2026-12-22). Isi saldo bisa dummy (langsung `paid`) atau
+  Midtrans (`pending` + QRIS), tergantung backend. Karcis masih dummy. Teks "Uji coba" (`TrialPaymentNote`) dihapus
+  saat Midtrans production dipasang.
+- Isi saldo: jangan pernah menulis "Saldo bertambah" sebelum `status: paid`. Saat `pending`, tampilkan QRIS
+  (`PaymentQRIS`) dan cek status dengan mengirim ulang permintaan yang sama (client_txn_id sama) setiap
+  `PAYMENT_POLL_MS` (10 detik; top up tanpa login dibatasi 10 per menit per IP di backend).
 
 ## Stack
 
