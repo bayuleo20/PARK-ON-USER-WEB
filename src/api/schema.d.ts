@@ -103,6 +103,8 @@ export interface paths {
          *     `min_initial_topup` default Rp50.000). Wajib online.
          *     Payment gateway belum dipilih: di dev pembayaran dummy langsung lunas; jika penyedia belum
          *     diatur, outcome `payment_unavailable`.
+         *     Plat yang sudah terdaftar boleh didaftarkan lagi (`existing_vehicle`): kartu baru mendapat saldo sendiri yang
+         *     terpisah. Jika plat tercatat dengan jenis lain oleh petugas: outcome `vehicle_type_mismatch`.
          *     Kartu yang belum pernah tercatat otomatis didaftarkan sebagai kartu terbitan tenant ini.
          */
         post: {
@@ -155,10 +157,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Kartu RFID tambahan untuk plat yang sudah terdaftar (non-tunai, wajib online)
-         * @description Satu plat boleh punya beberapa kartu aktif, maksimal 3 (keputusan 2026-12-21). Saldo tetap satu per plat.
+         * Kartu RFID tambahan untuk saldo yang sudah ada (non-tunai, wajib online)
+         * @description Satu saldo boleh punya beberapa kartu aktif, maksimal 3 (keputusan 2026-12-21). Saldonya dikenali dari salah satu:
+         *     kartu lama (`existing_card_uid`) atau QR plat (`qr`), karena satu plat bisa punya beberapa saldo.
          *     Pengguna membayar harga kartu (`card_price` tenant). Outcome `card_limit_reached` jika sudah 3 kartu aktif,
-         *     `vehicle_not_found` jika plat belum terdaftar.
+         *     `card_not_found`, `card_blocked`, `card_not_assigned`, `vehicle_inactive`, `vehicle_qr_invalid`, atau
+         *     `vehicle_qr_blocked` jika kartu lama atau QR tidak bisa dipakai.
          */
         post: {
             parameters: {
@@ -174,8 +178,11 @@ export interface paths {
                         client_txn_id: string;
                         /** Format: uuid */
                         location_id: string;
-                        /** @example N 1234 AB */
-                        plate: string;
+                        /** @description Kartu lama. Isi salah satu dengan qr */
+                        existing_card_uid?: string;
+                        /** @description QR plat. Isi salah satu dengan existing_card_uid */
+                        qr?: string;
+                        /** @description Kartu baru */
                         card_uid: string;
                         /** Format: date-time */
                         occurred_at: string;
@@ -191,7 +198,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            outcome: "accepted" | "card_limit_reached" | "vehicle_not_found" | "card_unavailable" | "location_inactive" | "payment_unavailable" | "offline_not_allowed" | "not_clocked_in" | "clocked_in_elsewhere" | "attendance_expired";
+                            outcome: "accepted" | "card_limit_reached" | "card_not_found" | "card_blocked" | "card_not_assigned" | "vehicle_inactive" | "vehicle_qr_invalid" | "vehicle_qr_blocked" | "card_unavailable" | "location_inactive" | "payment_unavailable" | "offline_not_allowed" | "not_clocked_in" | "clocked_in_elsewhere" | "attendance_expired";
                             replayed: boolean;
                             plate_no?: string;
                             /** Format: uuid */
@@ -207,7 +214,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["Error"];
-                /** @description `invalid_plate` atau `invalid_card_uid` */
+                /** @description `invalid_card_uid` */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -275,7 +282,7 @@ export interface paths {
         put?: never;
         /**
          * Tap In / Tap Out kartu RFID atau QR plat (wajib online)
-         * @description Kartu RFID dan QR plat (`PV1.`) menunjuk ke saldo plat yang sama dan diproses sama. QR plat ditolak
+         * @description Kartu RFID dan QR plat (`PV1.`) menunjuk ke satu saldo dan diproses sama. QR plat ditolak
          *     `vehicle_qr_invalid` jika bukan buatan server atau versinya sudah diganti, dan `vehicle_qr_blocked` jika
          *     diblokir pemilik. Petugas tetap mencocokkan plat yang tampil dengan kendaraan.
          *
@@ -316,6 +323,76 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/field/vehicle-qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Periksa QR plat sebelum petugas menekan Masuk atau Keluar
+         * @description QR plat statis dan bisa dicetak, jadi app jukir wajib menampilkan plat dan jenis kendaraan dari sini supaya
+         *     petugas mencocokkannya dengan kendaraan. Tidak membuka atau menutup sesi.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        qr: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example N1234AB */
+                            plate_no: string;
+                            vehicle_type: components["schemas"]["VehicleType"];
+                            /** Format: int64 */
+                            balance: number;
+                        };
+                    };
+                };
+                /** @description `vehicle_qr_invalid`: bukan QR Park-On atau sudah diganti */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `vehicle_qr_blocked` atau `vehicle_inactive` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -440,6 +517,13 @@ export interface paths {
          *
          *     `qr` adalah isi QR yang ditampilkan atau dicetak. Tidak ada endpoint untuk memintanya lagi;
          *     mengirim ulang perintah yang sama mengembalikan karcis yang sama.
+         *
+         *     Penyedia mengikuti `PARKON_ONLINE_PAYMENT_PROVIDER` (kosong = `PARKON_PAYMENT_PROVIDER`):
+         *     * `dummy`: karcis langsung terbit (`accepted`).
+         *     * `midtrans`: `payment_pending` + QRIS (`payment_qr_string`, berlaku 15 menit) untuk ditampilkan ke pembeli.
+         *       Kirim ulang perintah yang sama setiap beberapa detik; server mengecek status ke gateway dan membalas
+         *       `accepted` + `qr` begitu lunas. `payment_failed`/`payment_expired` = jual lagi dengan perintah baru.
+         *       Harga, masa berlaku, petugas, dan lokasi dikunci saat pesanan dibuat.
          */
         post: {
             parameters: {
@@ -484,8 +568,26 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["Error"];
+                /** @description `ticket_id_taken` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description `invalid_plate` atau `invalid_use_date` */
                 422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `payment_gateway_error`: gateway tidak bisa dihubungi, kirim ulang perintah yang sama */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1466,7 +1568,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Kendaraan yang didaftarkan petugas tenant ini, beserta kartu dan saldo */
+        /** Kendaraan yang didaftarkan di tenant ini (petugas atau app pengguna), beserta kartu dan saldo */
         get: {
             parameters: {
                 query?: never;
@@ -1951,8 +2053,8 @@ export interface paths {
         put?: never;
         /**
          * Cek saldo voucher (tanpa login)
-         * @description Saldo melekat per plat (keputusan 2026-12-21). Pengguna membuktikan pemilikan dengan plat + 4 karakter
-         *     terakhir UID kartu yang aktif. Dibatasi 10 permintaan per menit per IP. Tidak ada riwayat di jalur ini.
+         * @description Saldo dikenali dari kartu (tap NFC), QR plat, atau plat + 4 karakter terakhir UID kartu yang aktif
+         *     (keputusan 2026-12-22). Dibatasi 10 permintaan per menit per IP. Tidak ada riwayat di jalur ini.
          */
         post: {
             parameters: {
@@ -1982,7 +2084,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description `vehicle_not_found`: plat atau nomor kartu tidak cocok (pesan sama untuk semua sebab) */
+                /** @description `vehicle_not_found`: kartu, QR, atau plat tidak cocok (pesan sama untuk semua sebab) */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -1991,7 +2093,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description `invalid_plate` atau `invalid_card_suffix` */
+                /** @description `invalid_plate`, `invalid_card_uid`, atau `invalid_card_suffix` */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -2021,7 +2123,7 @@ export interface paths {
         /**
          * Beli voucher (top up saldo) tanpa login
          * @description Nominal 10.000 sampai 2.000.000 (minimum masih asumsi). Pembayaran dan ledger dicatat di tenant tempat
-         *     kendaraan didaftarkan. `client_txn_id` dibuat browser; kirim ulang = pembayaran yang sama.
+         *     saldo dibuka. `client_txn_id` dibuat browser; kirim ulang = pembayaran yang sama.
          *
          *     Penyedia mengikuti `PARKON_ONLINE_PAYMENT_PROVIDER`:
          *     * `dummy`: langsung `paid`, saldo langsung bertambah.
@@ -2074,7 +2176,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description `invalid_plate`, `invalid_card_suffix`, atau `invalid_amount` */
+                /** @description `invalid_plate`, `invalid_card_uid`, `invalid_card_suffix`, atau `invalid_amount` */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -2176,11 +2278,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Kirim kode OTP login ke nomor HP
-         * @description Kode 6 digit, berlaku 10 menit, maksimal 3 kiriman per 10 menit per nomor (429 `otp_too_many`).
-         *     Penyedia SMS/WhatsApp belum dipilih: dengan `PARKON_OTP_PROVIDER=dummy` (dilarang di production) kode
+         * Kirim kode OTP login ke email
+         * @description Kode 6 digit, berlaku 10 menit, maksimal 3 kiriman per 10 menit per email (429 `otp_too_many`).
+         *     Dengan `PARKON_OTP_PROVIDER=smtp` kode dikirim lewat email; dengan `dummy` (dilarang di production) kode
          *     dikembalikan di `dev_code`. Server tanpa penyedia atau tanpa `PARKON_DATA_KEY`: 409 `login_unavailable`.
-         *     Nomor yang belum punya akun tetap dilayani; akun dibuat saat verifikasi.
+         *     Email yang belum punya akun tetap dilayani; akun dibuat saat verifikasi.
          */
         post: {
             parameters: {
@@ -2192,8 +2294,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @example 081234567890 */
-                        phone: string;
+                        /** Format: email */
+                        email: string;
                     };
                 };
             };
@@ -2221,7 +2323,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description `invalid_phone` */
+                /** @description `invalid_email` */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -2232,6 +2334,15 @@ export interface paths {
                 };
                 /** @description `otp_too_many` atau batas per IP */
                 429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `otp_send_failed` */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2270,7 +2381,10 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        phone: string;
+                        /** Format: email */
+                        email: string;
+                        /** @description Nomor HP saat mendaftar (opsional). Hanya dicatat; belum diverifikasi */
+                        phone?: string;
                         code: string;
                     };
                 };
@@ -2288,6 +2402,15 @@ export interface paths {
                 };
                 /** @description `account_blocked` */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `invalid_email` atau `invalid_phone` */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2405,10 +2528,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Nomor HP (disamarkan) dan kendaraan milik nomor itu
-         * @description Kendaraan = plat yang didaftarkan di jukir/merchant dengan `owner_phone` sama. Saldo per plat.
-         */
+        /** Profil (disamarkan) dan semua saldo yang bisa dipakai akun ini */
         get: {
             parameters: {
                 query?: never;
@@ -2424,11 +2544,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            /** @example +62813****7890 */
-                            phone: string;
-                            vehicles: components["schemas"]["OwnedVehicle"][];
-                        };
+                        "application/json": components["schemas"]["UserProfile"];
                     };
                 };
                 401: components["responses"]["Error"];
@@ -2443,7 +2559,46 @@ export interface paths {
                 };
             };
         };
-        put?: never;
+        /**
+         * Isi atau ubah nomor HP
+         * @description Nomor HP hanya dicatat dan belum diverifikasi, jadi tidak memberi akses ke data apa pun.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example 081234567890 */
+                        phone: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UserProfile"];
+                    };
+                };
+                /** @description `invalid_phone` */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
@@ -2451,7 +2606,151 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/user/vehicles/{id}/qr": {
+    "/v1/user/wallets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tambah kendaraan sendiri (saldo baru Rp0)
+         * @description Plat yang sudah dipakai kartu atau akun lain tetap boleh: saldonya terpisah. Jika plat sudah tercatat, jenis
+         *     kendaraan yang tercatat yang dipakai (lihat `vehicle_type` di balasan).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example N 1234 AB */
+                        plate: string;
+                        vehicle_type: components["schemas"]["VehicleType"];
+                    };
+                };
+            };
+            responses: {
+                /** @description Dibuat */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UserWallet"];
+                    };
+                };
+                /** @description `wallet_exists`, `wallet_limit_reached`, `vehicle_inactive`, atau `app_registration_unavailable` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `invalid_plate` */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user/wallets/link-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hubungkan kartu RFID (dan saldonya) ke akun ini
+         * @description UID dibaca dengan menempelkan kartu ke HP (NFC). Satu kartu hanya bisa terhubung ke satu akun; orang lain
+         *     bergabung lewat undangan pemiliknya. Jika akun sudah punya saldo di plat yang sama, server membalas
+         *     `merge_required`; kirim ulang dengan `merge = true` setelah pengguna setuju kedua saldo digabung (tidak
+         *     bisa dibatalkan). Kartu yang sudah terhubung ke akun ini dibalas 200 tanpa perubahan.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        card_uid: string;
+                        /** @default false */
+                        merge?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UserWallet"];
+                    };
+                };
+                /** @description `card_not_found` */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `card_already_linked`, `merge_required`, `card_limit_reached`, atau `wallet_limit_reached` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `invalid_card_uid` */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user/wallets/{id}/qr": {
         parameters: {
             query?: never;
             header?: never;
@@ -2460,7 +2759,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Tampilkan QR plat yang aktif */
+        /** Tampilkan QR plat akun ini (langsung aktif sejak saldo dibuat atau undangan diterima) */
         get: {
             parameters: {
                 query?: never;
@@ -2481,8 +2780,17 @@ export interface paths {
                         "application/json": components["schemas"]["VehicleQR"];
                     };
                 };
-                /** @description `vehicle_not_found` atau `qr_not_active` */
+                /** @description `wallet_not_found` atau `qr_not_active` */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `qr_unavailable` */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2494,9 +2802,9 @@ export interface paths {
         };
         put?: never;
         /**
-         * Buat QR plat baru
-         * @description QR plat (`PV1.`) dipakai di app jukir seperti kartu RFID. QR statis dan ditandatangani server; membuat QR baru
-         *     menaikkan versi sehingga QR lama ditolak. 404 `vehicle_not_found` jika plat bukan milik nomor HP ini.
+         * Buat QR plat baru untuk akun ini
+         * @description QR plat (`PV1.`) menggantikan kartu RFID di app jukir, juga jika dicetak. QR statis dan ditandatangani
+         *     server; setiap anggota punya QR sendiri. Membuat QR baru membuat QR lama akun ini ditolak.
          */
         post: {
             parameters: {
@@ -2518,7 +2826,7 @@ export interface paths {
                         "application/json": components["schemas"]["VehicleQR"];
                     };
                 };
-                /** @description `vehicle_not_found` */
+                /** @description `wallet_not_found` */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -2538,7 +2846,7 @@ export interface paths {
                 };
             };
         };
-        /** Blokir QR plat (HP hilang) */
+        /** Matikan QR plat akun ini (HP atau cetakan hilang) */
         delete: {
             parameters: {
                 query?: never;
@@ -2550,14 +2858,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Diblokir */
+                /** @description Dimatikan */
                 204: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description `vehicle_not_found` */
+                /** @description `wallet_not_found` */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -2573,7 +2881,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/user/vehicles/{id}/cards/{card_id}/block": {
+    "/v1/user/wallets/{id}/cards/{card_id}/block": {
         parameters: {
             query?: never;
             header?: never;
@@ -2583,8 +2891,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Blokir satu kartu RFID plat ini (kartu hilang)
-         * @description Kartu lain dan saldo plat tidak terpengaruh.
+         * Pemilik memblokir satu kartu RFID (kartu hilang)
+         * @description Kartu lain, QR, dan saldo tidak terpengaruh.
          */
         post: {
             parameters: {
@@ -2605,7 +2913,16 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description `vehicle_not_found` atau `card_not_found` */
+                /** @description `owner_only` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wallet_not_found` atau `card_not_found` */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -2631,6 +2948,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/user/wallets/{id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pemilik membuat kode undangan
+         * @description Kode sekali pakai, berlaku 24 jam, dan hanya ditampilkan sekali. Pemilik mengirimkannya sendiri.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dibuat */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example K7Q2-M9XT-4H */
+                            code: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
+                    };
+                };
+                /** @description `owner_only` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wallet_not_found` */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `member_limit_reached` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user/wallets/{id}/members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Keluarkan anggota, atau keluar sendiri
+         * @description Pemilik boleh mengeluarkan siapa pun; anggota hanya dirinya sendiri. QR anggota itu langsung ditolak dan saldo
+         *     tetap. Pemilik yang menghapus dirinya sendiri menutup saldo itu, hanya boleh jika saldonya Rp0 dan tidak ada
+         *     kartu aktif, anggota lain, atau pembayaran yang belum selesai (`wallet_in_use`).
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    member_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dikeluarkan */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description `owner_only` */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wallet_not_found` atau `member_not_found` */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `wallet_in_use` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user/invitations/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Terima undangan dan ikut memakai saldo pengundang */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example K7Q2-M9XT-4H */
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UserWallet"];
+                    };
+                };
+                /** @description `invitation_invalid`: salah, sudah dipakai, atau kedaluwarsa */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description `already_member`, `member_limit_reached`, atau `wallet_limit_reached` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                429: components["responses"]["RateLimited"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/user/topups": {
         parameters: {
             query?: never;
@@ -2641,8 +3162,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Beli voucher (top up saldo plat milik pengguna), dummy atau Midtrans
-         * @description Sama dengan `POST /v1/public/topups`, tetapi plat dipilih dari kendaraan milik nomor HP yang login.
+         * Beli voucher (top up saldo milik pengguna atau yang dibagikan kepadanya), dummy atau Midtrans
+         * @description Sama dengan `POST /v1/public/topups`, tetapi saldonya dipilih dari akun yang login.
          */
         post: {
             parameters: {
@@ -2657,7 +3178,7 @@ export interface paths {
                         /** Format: uuid */
                         client_txn_id: string;
                         /** Format: uuid */
-                        vehicle_id: string;
+                        wallet_id: string;
                         /** Format: int64 */
                         amount: number;
                     };
@@ -2673,7 +3194,7 @@ export interface paths {
                         "application/json": components["schemas"]["TopupResult"];
                     };
                 };
-                /** @description `vehicle_not_found` */
+                /** @description `wallet_not_found` */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -2682,7 +3203,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description `payment_unavailable` atau `client_txn_id_reused` */
+                /** @description `payment_unavailable`, `vehicle_inactive`, atau `client_txn_id_reused` */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -2940,8 +3461,10 @@ export interface paths {
                          * @description Kirim ulang dengan ID yang sama tidak menambah saldo lagi
                          */
                         client_txn_id: string;
-                        /** @example N 1234 AB */
-                        plate: string;
+                        /** @description UID kartu RFID (hex) */
+                        card_uid?: string;
+                        /** @description Isi QR plat */
+                        qr?: string;
                         /** Format: int64 */
                         amount: number;
                     };
@@ -3735,14 +4258,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        OwnedVehicle: {
+        UserProfile: {
+            /** @example b***@contoh.com */
+            email: string;
+            /**
+             * @description null jika belum diisi
+             * @example +62813****7890
+             */
+            phone: string | null;
+            wallets: components["schemas"]["UserWallet"][];
+        };
+        /** @description Satu saldo = satu kendaraan + pemakainya. Satu plat bisa punya beberapa saldo terpisah. */
+        UserWallet: {
             /** Format: uuid */
             id: string;
             /** @example N1234AB */
             plate_no: string;
             vehicle_type: components["schemas"]["VehicleType"];
+            /** @description false = kendaraan dinonaktifkan Park-On */
+            active: boolean;
             /** Format: int64 */
             balance: number;
+            /** @enum {string} */
+            role: "owner" | "member";
+            /**
+             * Format: uuid
+             * @description Keanggotaan akun ini
+             */
+            member_id: string;
+            /** @description QR milik akun ini aktif */
             qr_active: boolean;
             /** @example 3 */
             max_cards: number;
@@ -3757,12 +4301,26 @@ export interface components {
                 /** @enum {string} */
                 status: "assigned" | "blocked" | "lost";
                 /** Format: date-time */
-                assigned_at?: string | null;
+                assigned_at: string | null;
+            }[];
+            /** @example 10 */
+            max_members: number;
+            /** @description Termasuk akun ini, pemilik dulu. Saldo kartu yang belum terhubung ke akun tidak punya pemilik. */
+            members: {
+                /** Format: uuid */
+                id: string;
+                /** @example s***@contoh.com */
+                email: string;
+                /** @enum {string} */
+                role: "owner" | "member";
+                is_you: boolean;
+                /** Format: date-time */
+                joined_at: string;
             }[];
         };
         VehicleQR: {
             /** Format: uuid */
-            vehicle_id: string;
+            wallet_id: string;
             plate_no: string;
             /** @description Isi QR plat, diawali PV1. */
             qr: string;
@@ -3804,11 +4362,19 @@ export interface components {
              */
             expires_at?: string;
         };
+        /**
+         * @description Isi salah satu: `card_uid` (kartu ditempelkan ke HP), `qr` (QR plat dari app atau cetakan), atau sebagai
+         *     cadangan `plate` + `card_suffix`.
+         */
         PublicVehicle: {
+            /** @description UID kartu RFID (hex) dari NFC */
+            card_uid?: string;
+            /** @description Isi QR plat, diawali PV1. */
+            qr?: string;
             /** @example N 1234 AB */
-            plate: string;
+            plate?: string;
             /** @description 4 karakter terakhir UID kartu RFID */
-            card_suffix: string;
+            card_suffix?: string;
         };
         Error: {
             /** @example plate_taken */
@@ -3823,12 +4389,11 @@ export interface components {
             client_txn_id: string;
             /**
              * Format: uuid
-             * @description UUIDv7 dibuat di HP, menjadi ID kendaraan
+             * @description UUIDv7 dibuat di HP, menjadi ID kendaraan jika platnya belum terdaftar
              */
             vehicle_id: string;
             /**
-             * @description Nomor HP pemilik, opsional. Wajib bila pemilik mau memakai QR plat di aplikasi (login OTP dengan
-             *     nomor ini). Disimpan terenkripsi. Server tanpa `PARKON_DATA_KEY` menolak dengan 409 `phone_storage_unavailable`.
+             * @description Nomor HP pemilik, opsional dan hanya dicatat (tidak memberi akses di aplikasi). Disimpan terenkripsi. Server tanpa `PARKON_DATA_KEY` menolak dengan 409 `phone_storage_unavailable`.
              * @example 081234567890
              */
             owner_phone?: string;
@@ -3855,10 +4420,19 @@ export interface components {
         };
         RegisterVehicleResult: {
             /** @enum {string} */
-            outcome: "accepted" | "plate_registered" | "card_unavailable" | "topup_below_minimum" | "location_inactive" | "offline_not_allowed" | "not_clocked_in" | "clocked_in_elsewhere" | "attendance_expired" | "payment_unavailable";
+            outcome: "accepted" | "vehicle_type_mismatch" | "vehicle_inactive" | "card_unavailable" | "topup_below_minimum" | "location_inactive" | "offline_not_allowed" | "not_clocked_in" | "clocked_in_elsewhere" | "attendance_expired" | "payment_unavailable";
             replayed: boolean;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Berbeda dari permintaan jika plat sudah terdaftar
+             */
             vehicle_id?: string;
+            /** Format: uuid */
+            wallet_id?: string;
+            /** @description Plat sudah terdaftar; kartu ini punya saldo sendiri */
+            existing_vehicle?: boolean;
+            /** @description Jenis yang tercatat */
+            vehicle_type?: components["schemas"]["VehicleType"];
             /** @example N1234AB */
             plate_no?: string;
             /** Format: uuid */
@@ -3994,10 +4568,18 @@ export interface components {
             status?: "active" | "disputed" | "inactive";
             card_uid?: string | null;
             card_status?: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Jumlah semua saldo aktif plat ini
+             */
             balance?: number | null;
-            /** Format: uuid */
-            registered_location_id?: string;
+            /** @description Banyaknya saldo aktif di plat ini */
+            wallet_count?: number;
+            /**
+             * Format: uuid
+             * @description null jika ditambahkan pengguna lewat app dan belum didaftarkan petugas
+             */
+            registered_location_id?: string | null;
             /** Format: date-time */
             registered_at?: string;
         };
@@ -4047,7 +4629,7 @@ export interface components {
             qr?: string;
             /**
              * Format: uuid
-             * @description Hanya karcis web lewat payment gateway yang belum terbit
+             * @description Hanya karcis lewat payment gateway yang belum terbit
              */
             payment_id?: string;
             /** @description Isi QRIS yang harus dibayar, bukan QR karcis (hanya saat payment_pending) */

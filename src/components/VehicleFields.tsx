@@ -41,8 +41,8 @@ export function VehicleFields() {
                     <CardHint />
                     <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0 }}>
                       Isi 4 karakter paling belakang dari nomor kartu, misalnya <b className="mono">9F3A</b>. Isinya hanya angka 0
-                      sampai 9 dan huruf A sampai F. Jika tidak tahu, tanyakan ke petugas parkir, atau masuk ke akun dengan nomor HP
-                      pemilik.
+                      sampai 9 dan huruf A sampai F. Jika tidak tahu, tanyakan ke petugas parkir, atau pakai QR
+                      kendaraan.
                     </Typography.Paragraph>
                   </>
                 ),

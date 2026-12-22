@@ -14,13 +14,14 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
 
 ## Aturan produk (Bayu, 2026-12-21)
 
-- Saldo (voucher) melekat ke **plat**, berlaku lintas tenant dan daerah.
-- Satu plat boleh punya sampai 3 kartu RFID aktif dan satu QR plat. Semua memotong saldo plat yang sama.
-- QR plat hanya lewat akun (login OTP dengan nomor HP pemilik yang dicatat saat registrasi), bisa diganti
-  dan dimatikan. Kartu yang hilang diblokir dari akun.
+- Saldo (voucher) melekat ke **kendaraan + pemakainya** (akun atau kartu), bukan ke plat saja (Bayu, 2026-12-22).
+  Satu plat bisa punya beberapa saldo terpisah. Berlaku lintas tenant dan daerah.
+- Satu saldo boleh punya sampai 3 kartu RFID aktif dan dipakai bersama lewat undangan. Setiap anggota punya QR sendiri.
+- Akun: masuk dengan email + OTP, nomor HP hanya dicatat. Pengguna menambah kendaraan sendiri dan parkir pakai QR, yang
+  bisa disimpan, dicetak, diganti, dan dimatikan. Kartu yang hilang diblokir dari akun oleh pemilik saldo.
 - Karcis sekali beli **tidak punya saldo dan tidak bisa diisi**. QR karcis hanya menunjukkan status karcis.
-- Pengguna tidak bisa mendaftarkan kendaraan atau kartu dari web; itu di petugas atau merchant.
-- Pembayaran online (isi saldo, karcis) lewat QRIS Midtrans, masih **sandbox**; OTP masih **dummy**. Teks "Uji coba" di
+- Kartu baru hanya dari petugas atau merchant. Menghubungkan kartu ke akun hanya di app (butuh NFC).
+- Pembayaran online (isi saldo, karcis) lewat QRIS Midtrans, masih **sandbox**; OTP lewat email (atau **dummy**, mengikuti backend). Teks "Uji coba" di
   form pembayaran dihapus saat Midtrans production dipasang.
 - Berhasil atau tidaknya pembayaran hanya dari server (`QrisPayment` memantau `GET /v1/public/payments/{id}`). Jangan
   menulis "berhasil" sebelum `paid`. Setelah lunas, permintaan awal dikirim ulang untuk mengambil karcis atau saldo.
@@ -63,7 +64,9 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
 - Karcis: token di bagian `#` alamat `/karcis#<token>`, jangan dipindah ke path atau query. Isi QR backend bisa token saja
   atau `PARKON_TICKET_WEB_URL#token` (`ticketToken()`). Set `PARKON_TICKET_WEB_URL` backend ke `<domain web ini>/karcis`.
 - Karcis yang dibeli disimpan di `localStorage` HP itu (`src/lib/tickets.ts`), supaya bisa dibuka lagi tanpa login.
-- Cek/isi saldo tanpa login: plat + 4 karakter terakhir UID kartu. Backend menjawab 404 yang sama untuk semua sebab.
+- Cek/isi saldo tanpa login: scan atau unggah QR kendaraan (`QrReader`, dibaca di HP). Plat + 4 karakter terakhir UID kartu
+  hanya cadangan dan terlipat. Backend menjawab 404 yang sama untuk semua sebab. Kamera langsung hanya jalan di HTTPS;
+  di HTTP tombol Scan QR membuka aplikasi kamera.
 - Warna, font, dan logo: `BRAND` dan `theme` di `src/lib/theme.ts`. Teks di atas oranye memakai `ink`.
 - Komponen Ant Design dipakai di komponen client (`"use client"`); `Typography.Title` dkk. tidak jalan di server component.
 - Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/kartu`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`, `/bantuan`.
@@ -76,7 +79,7 @@ Pengguna web ini siapa saja: wisatawan, warga lokal, orang tua, HP murah, layar 
 - Satu pertanyaan per layar untuk alur panjang (beli karcis). Pilihan berupa tombol besar, bukan dropdown atau kalender kecil.
 - Plat selalu dikonfirmasi dengan tampilan seperti plat asli (`PlateView`) sebelum bayar, karena karcis tidak bisa diubah.
 - Halaman karcis menggambar QR langsung dari alamat tanpa menunggu server. Status diperbarui saat server menjawab.
-- Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan di bagian "Kelola", bukan di tampilan utama.
+- Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan dan mengatur anggota di bagian "Kelola", bukan di tampilan utama.
 - Bahasa awam dan sapaan "Anda". Hindari istilah teknis. "Checkout" boleh dipakai bersama penjelasannya
   ("tunjukkan QR lagi ke petugas saat keluar"); peringatan wajib checkout memakai `CheckoutNotice`,
   "QR plat" ditulis "QR kendaraan" (nama di API tetap QR plat).

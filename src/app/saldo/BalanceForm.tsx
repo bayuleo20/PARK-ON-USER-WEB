@@ -1,50 +1,44 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
-import { Alert, Button, Card, Flex, Form, Statistic, Typography } from "antd";
-import Link from "next/link";
-import { api, unwrap } from "@/api/client";
-import { Note } from "@/components/Note";
-import { VehicleFields } from "@/components/VehicleFields";
-import { cleanPlate, formatPlate, VEHICLE_LABEL } from "@/lib/format";
-
-type Values = { plate: string; card_suffix: string };
+import { Button, Card, Flex, Statistic, Typography } from "antd";
+import { useState } from "react";
+import { CheckoutNotice } from "@/components/CheckoutNotice";
+import { VehicleProofForm, type Identified } from "@/components/VehicleProofForm";
+import { formatPlate, VEHICLE_LABEL } from "@/lib/format";
+import { PublicTopup } from "../isi-saldo/TopupForm";
 
 export function BalanceForm() {
-  const [form] = Form.useForm<Values>();
-  const check = useMutation({
-    mutationFn: (v: Values) =>
-      unwrap(api.POST("/v1/public/balance", { body: { plate: cleanPlate(v.plate), card_suffix: v.card_suffix } })),
-  });
-  const r = check.data;
+  const [found, setFound] = useState<Identified | null>(null);
+  const [topup, setTopup] = useState(false);
 
+  if (!found) return <VehicleProofForm onFound={setFound} />;
+  const { vehicle } = found;
+  if (topup) {
+    return (
+      <PublicTopup
+        found={found}
+        onDone={(balance) => {
+          setFound({ ...found, vehicle: { ...vehicle, balance } });
+          setTopup(false);
+        }}
+      />
+    );
+  }
   return (
     <Flex vertical gap={16}>
       <Card>
-        <Form form={form} layout="vertical" requiredMark={false} onFinish={(v) => check.mutate(v)} onValuesChange={() => check.reset()}>
-          <VehicleFields />
-          <Button type="primary" htmlType="submit" block size="large" loading={check.isPending}>
-            Cek saldo
-          </Button>
-        </Form>
+        <Typography.Text type="secondary">
+          <span className="mono">{formatPlate(vehicle.plate_no)}</span> · {VEHICLE_LABEL[vehicle.vehicle_type]}
+        </Typography.Text>
+        <Statistic title="Saldo parkir" value={vehicle.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
+        <Button type="primary" block size="large" style={{ marginTop: 12 }} onClick={() => setTopup(true)}>
+          Isi saldo
+        </Button>
       </Card>
-      {check.isError && <Alert type="error" showIcon message={check.error.message} />}
-      {r && (
-        <Card>
-          <Typography.Text type="secondary">
-            <span className="mono">{formatPlate(r.plate_no)}</span> · {VEHICLE_LABEL[r.vehicle_type]}
-          </Typography.Text>
-          <Statistic title="Saldo parkir" value={r.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
-          <Link href="/isi-saldo">
-            <Button type="primary" block size="large" style={{ marginTop: 12 }}>
-              Isi saldo
-            </Button>
-          </Link>
-        </Card>
-      )}
-      <Note>
-        Punya nomor HP pemilik yang tercatat? <Link href="/masuk">Masuk ke akun</Link> untuk melihat semua kendaraan tanpa nomor kartu.
-      </Note>
+      <CheckoutNotice kind="balance" />
+      <Button type="link" onClick={() => setFound(null)}>
+        Cek kendaraan lain
+      </Button>
     </Flex>
   );
 }

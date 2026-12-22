@@ -13,14 +13,14 @@ import { newId } from "@/lib/uuid";
 
 type Values = { amount: number };
 
-export function TopupModal({ open, vehicle, onClose }: { open: boolean; vehicle: Schemas["OwnedVehicle"]; onClose: () => void }) {
+export function TopupModal({ open, wallet, onClose }: { open: boolean; wallet: Schemas["UserWallet"]; onClose: () => void }) {
   const [form] = Form.useForm<Values>();
   const qc = useQueryClient();
   const { message } = App.useApp();
   const pending = useRef<{ amount: number; id: string } | null>(null);
 
   const send = (p: { amount: number; id: string }) =>
-    unwrap(api.POST("/v1/user/topups", { body: { client_txn_id: p.id, vehicle_id: vehicle.id, amount: p.amount } }));
+    unwrap(api.POST("/v1/user/topups", { body: { client_txn_id: p.id, wallet_id: wallet.id, amount: p.amount } }));
 
   function restart() {
     pending.current = null;
@@ -51,7 +51,7 @@ export function TopupModal({ open, vehicle, onClose }: { open: boolean; vehicle:
   return (
     <Modal
       open={open}
-      title={`Isi saldo ${formatPlate(vehicle.plate_no)}`}
+      title={`Isi saldo ${formatPlate(wallet.plate_no)}`}
       okText="Bayar"
       okButtonProps={{ size: "large" }}
       cancelButtonProps={{ size: "large" }}

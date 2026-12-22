@@ -13,12 +13,14 @@ describe("routeKind", () => {
 
   it("jalur akun pengguna", () => {
     expect(routeKind("v1/user/me")).toBe("user");
-    expect(routeKind(`v1/user/vehicles/${id}/qr`)).toBe("user");
-    expect(routeKind(`v1/user/vehicles/${id}/cards/${id}/block`)).toBe("user");
+    for (const p of ["", `/${id}/qr`, `/${id}/cards/${id}/block`, `/${id}/invitations`, `/${id}/members/${id}`]) {
+      expect(routeKind(`v1/user/wallets${p}`)).toBe("user");
+    }
+    expect(routeKind("v1/user/invitations/accept")).toBe("user");
   });
 
   it("menolak jalur lain, termasuk login dan refresh", () => {
-    for (const p of ["v1/admin/locations", "v1/user/otp/verify", "v1/user/refresh", "v1/user/logout", "v1/field/cards", "v1/public/payments", "v1/payments/webhooks/midtrans", "v1/user/vehicles/../me"]) {
+    for (const p of ["v1/admin/locations", "v1/user/otp/verify", "v1/user/refresh", "v1/user/logout", "v1/field/cards", "v1/public/payments", "v1/payments/webhooks/midtrans", "v1/user/wallets/../me", `v1/user/vehicles/${id}/qr`]) {
       expect(routeKind(p)).toBeNull();
     }
   });
