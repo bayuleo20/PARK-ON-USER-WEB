@@ -5,11 +5,19 @@ import { App as AntApp, ConfigProvider } from "antd";
 import idID from "antd/locale/id_ID";
 import dayjs from "dayjs";
 import "dayjs/locale/id";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
-import { theme } from "@/lib/theme";
+import { themeFor } from "@/lib/theme";
 
 dayjs.locale("id");
+
+const DARK = "(prefers-color-scheme: dark)";
+
+function subscribeDark(cb: () => void) {
+  const m = window.matchMedia(DARK);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+}
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(
@@ -26,8 +34,11 @@ export function Providers({ children }: { children: ReactNode }) {
       }),
   );
 
+  // Terang atau gelap mengikuti pengaturan HP.
+  const dark = useSyncExternalStore(subscribeDark, () => window.matchMedia(DARK).matches, () => false);
+
   return (
-    <ConfigProvider locale={idID} theme={theme}>
+    <ConfigProvider locale={idID} theme={themeFor(dark)}>
       <AntApp>
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       </AntApp>

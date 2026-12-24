@@ -8,7 +8,9 @@ import { api, unwrap, type Schemas } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
 import { Note, TrialPaymentNote } from "@/components/Note";
 import { PlateView } from "@/components/PlateInput";
+import { QrisMark } from "@/components/QrisCard";
 import { QrisPayment } from "@/components/QrisPayment";
+import { useTitle } from "@/components/Shell";
 import { VehicleProofForm, type Identified } from "@/components/VehicleProofForm";
 import { formatPlate, rupiah } from "@/lib/format";
 import { needsNewPayment, requireUsableTopup, topupQris } from "@/lib/topup";
@@ -24,6 +26,8 @@ export function TopupForm() {
 /** Isi saldo tanpa masuk untuk kendaraan yang sudah dikenali. `onDone` menerima saldo terbaru. */
 export function PublicTopup({ found, onDone }: { found: Identified; onDone: (balance: number) => void }) {
   const [form] = Form.useForm<Values>();
+  const amount = Form.useWatch("amount", form);
+  useTitle("Isi saldo");
   // Kunci idempoten per isi form: tekan ulang setelah jaringan putus tidak mengisi dua kali.
   const pending = useRef<{ key: string; id: string } | null>(null);
 
@@ -56,6 +60,7 @@ export function PublicTopup({ found, onDone }: { found: Identified; onDone: (bal
       <QrisPayment
         key={waiting.payment_id}
         payment={topupQris(waiting)}
+        plate={formatPlate(found.vehicle.plate_no)}
         onRestart={restart}
         onPaid={async () => {
           // Permintaan yang sama persis: server mengembalikan saldo terbaru, bukan pembayaran baru.
@@ -77,7 +82,7 @@ export function PublicTopup({ found, onDone }: { found: Identified; onDone: (bal
           title={`Saldo bertambah ${rupiah(r.amount)}`}
           subTitle={
             <>
-              <span className="mono">{formatPlate(r.plate_no)}</span> · saldo sekarang {rupiah(r.balance)}
+              {formatPlate(r.plate_no)} · saldo sekarang {rupiah(r.balance)}
             </>
           }
           extra={
@@ -102,10 +107,10 @@ export function PublicTopup({ found, onDone }: { found: Identified; onDone: (bal
             Saldo sekarang {rupiah(found.vehicle.balance)}
           </Note>
           <AmountField />
-          <Button type="primary" htmlType="submit" block size="large" loading={topup.isPending}>
-            Bayar
+          <Button type="primary" htmlType="submit" block size="large" loading={topup.isPending} iconPosition="end" icon={<QrisMark />}>
+            {amount ? `Bayar ${rupiah(amount)}` : "Bayar"}
           </Button>
-          <TrialPaymentNote extra="Saldo berlaku untuk plat ini, di semua kartu dan QR yang memakai saldo yang sama." />
+          <TrialPaymentNote />
         </Form>
       </Card>
       {topup.isError && <Alert type="error" showIcon message={topup.error.message} />}

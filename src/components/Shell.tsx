@@ -1,51 +1,55 @@
 "use client";
 
-import { ArrowLeftOutlined, QuestionCircleOutlined, UserOutlined } from "@ant-design/icons";
-import { Flex, Typography } from "antd";
+import { ArrowLeftOutlined, UserOutlined } from "@ant-design/icons";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Brand } from "./Brand";
-import { BRAND } from "@/lib/theme";
 
-/** Target sentuh minimal 48 px untuk tautan ikon di kepala halaman. */
-const TAP: React.CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 48, minHeight: 48 };
+const TitleContext = createContext<(title: string | null) => void>(() => {});
 
-/** Kerangka halaman: lebar HP, logo, tombol kembali, tautan akun, dan bantuan di bawah. */
-export function Shell({ title, back, children }: { title?: string; back?: string; children: ReactNode }) {
+/** Ganti judul halaman selama komponen ini tampil, mis. "Isi saldo" di dalam Cek saldo. */
+export function useTitle(title: string) {
+  const set = useContext(TitleContext);
+  useEffect(() => {
+    set(title);
+    return () => set(null);
+  }, [set, title]);
+}
+
+/** Kerangka halaman: kepala biru dengan logo atau judul, isi selebar HP, dan bantuan di bawah. `hero` memenuhi lebar layar. */
+export function Shell({ title, back, hero, children }: { title?: string; back?: string; hero?: ReactNode; children: ReactNode }) {
+  const [override, setOverride] = useState<string | null>(null);
+  const link = { color: "#fff", fontWeight: 600, gap: 6, padding: "0 8px" };
   return (
-    <>
-      <header style={{ background: BRAND.brand, padding: "4px 8px 4px 16px" }}>
-        <Flex justify="space-between" align="center" style={{ maxWidth: 480, margin: "0 auto" }}>
-          <Link href="/" aria-label="Beranda Park-On" style={{ ...TAP, justifyContent: "flex-start" }}>
-            <Brand height={26} />
+    <TitleContext.Provider value={setOverride}>
+      <header style={{ background: "var(--bar)", color: "#fff", padding: "4px 8px" }}>
+        <div className="wrap" style={{ display: "flex", alignItems: "center" }}>
+          {back && (
+            <Link href={back} aria-label="Kembali" className="tap" style={{ color: "#fff", fontSize: 20 }}>
+              <ArrowLeftOutlined />
+            </Link>
+          )}
+          {title ? (
+            <h1 style={{ flex: 1, margin: 0, fontSize: 20, lineHeight: 1.3 }}>{override ?? title}</h1>
+          ) : (
+            <Link href="/" aria-label="Beranda Park-On" className="tap" style={{ marginLeft: 8, marginRight: "auto" }}>
+              <Brand height={26} />
+            </Link>
+          )}
+          <Link href="/akun" className="tap" style={link}>
+            <UserOutlined /> Akun
           </Link>
-          <Link href="/akun" style={{ ...TAP, gap: 6, padding: "0 8px", color: "#fff", fontWeight: 600 }}>
-            <UserOutlined /> Akun saya
-          </Link>
-        </Flex>
+        </div>
       </header>
-      <main style={{ maxWidth: 480, margin: "0 auto", padding: "12px 16px 24px" }}>
-        {(title || back) && (
-          <Flex align="center" gap={4} style={{ marginBottom: 12, marginLeft: back ? -12 : 0 }}>
-            {back && (
-              <Link href={back} aria-label="Kembali" style={{ ...TAP, color: BRAND.ink, fontSize: 20 }}>
-                <ArrowLeftOutlined />
-              </Link>
-            )}
-            {title && (
-              <Typography.Title level={3} style={{ margin: 0 }}>
-                {title}
-              </Typography.Title>
-            )}
-          </Flex>
-        )}
+      {hero}
+      <main className="wrap" style={{ padding: "20px 16px 24px" }}>
         {children}
-        <Flex justify="center" style={{ marginTop: 32 }}>
-          <Link href="/bantuan" style={{ ...TAP, gap: 8, color: BRAND.brand, fontWeight: 600 }}>
-            <QuestionCircleOutlined /> Butuh bantuan?
+        <div style={{ textAlign: "center", marginTop: 24 }}>
+          <Link href="/bantuan" className="tap" style={{ color: "var(--link)", fontWeight: 600, padding: "0 16px" }}>
+            Bantuan
           </Link>
-        </Flex>
+        </div>
       </main>
-    </>
+    </TitleContext.Provider>
   );
 }

@@ -1,66 +1,73 @@
 "use client";
 
-import { QrcodeOutlined, RightOutlined, TagOutlined, UserOutlined } from "@ant-design/icons";
-import { Card, Flex, Typography } from "antd";
+import { PlusOutlined, RightOutlined, TagOutlined, UserOutlined, WalletOutlined } from "@ant-design/icons";
+import { Button } from "antd";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ParkingScene } from "@/components/ParkingScene";
+import { QrisMark } from "@/components/QrisCard";
+import { SavedTickets, useSavedTickets } from "@/components/SavedTickets";
 import { Shell } from "@/components/Shell";
-import { SavedTickets } from "@/components/SavedTickets";
 import { BRAND } from "@/lib/theme";
 
-/** Pilihan besar di beranda. Sama dengan app pengguna. */
-function Choice({ href, icon, title, text, primary }: { href: string; icon: ReactNode; title: string; text: string; primary?: boolean }) {
+function BuyTicketHero() {
   return (
-    <Link href={href}>
-      <Card
-        hoverable
-        style={{ background: primary ? BRAND.brand : "#fff", borderColor: primary ? BRAND.brand : BRAND.line, borderWidth: 2 }}
-        styles={{ body: { padding: 20 } }}
-      >
-        <Flex gap={16} align="center">
-          <span style={{ fontSize: 40, color: primary ? "#fff" : BRAND.brand }}>{icon}</span>
-          <Flex vertical style={{ flex: 1 }}>
-            <Typography.Text strong style={{ fontSize: 20, color: primary ? "#fff" : BRAND.ink }}>
-              {title}
-            </Typography.Text>
-            <Typography.Text style={{ color: primary ? "#fff" : BRAND.muted }}>{text}</Typography.Text>
-          </Flex>
-          <RightOutlined style={{ fontSize: 18, color: primary ? "#fff" : BRAND.brand }} />
-        </Flex>
-      </Card>
+    <ParkingScene scale={1.5}>
+      <div style={{ padding: "20px 20px 24px" }}>
+        <h2 style={{ fontSize: 32, lineHeight: 1.25 }}>Mau parkir?</h2>
+        <p style={{ marginTop: 4, lineHeight: 1.4 }}>
+          Beli karcis sekali,
+          <br />
+          berlaku seharian.
+        </p>
+        <Link href="/karcis/beli" style={{ position: "relative", display: "inline-block", marginTop: 24 }}>
+          <Button size="large" icon={<TagOutlined />} tabIndex={-1} style={{ background: BRAND.accent, borderColor: BRAND.accent, color: BRAND.ink, paddingInline: 24 }}>
+            Beli karcis
+          </Button>
+        </Link>
+      </div>
+    </ParkingScene>
+  );
+}
+
+function Tile({ href, mark, title }: { href: string; mark: ReactNode; title: string }) {
+  return (
+    <Link href={href} className="choice" style={{ flex: 1, flexDirection: "column", alignItems: "flex-start" }}>
+      <span style={{ height: 32, display: "flex", alignItems: "center", color: "var(--link)", fontSize: 30 }}>{mark}</span>
+      <strong style={{ fontSize: 18 }}>{title}</strong>
     </Link>
   );
 }
 
+/** Beranda, sama dengan app pengguna. Karcis, cek saldo, dan isi saldo tidak perlu akun. */
 export default function Home() {
+  const saved = useSavedTickets();
+  const hasToday = saved.today.length > 0;
   return (
-    <Shell>
-      <SavedTickets />
-      <Typography.Title level={3} style={{ marginTop: 0, marginBottom: 4 }}>
-        Mau parkir?
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">Pilih yang sesuai dengan Anda.</Typography.Paragraph>
-      <Flex vertical gap={16}>
-        <Choice
-          primary
-          href="/karcis/beli"
-          icon={<TagOutlined />}
-          title="Saya pengunjung"
-          text="Beli karcis harian untuk lokasi parkir Park-On. Bayar sekali, berlaku seharian."
-        />
-        <Choice
-          href="/kartu"
-          icon={<QrcodeOutlined />}
-          title="Saya punya kartu atau QR"
-          text="Cek saldo dan isi saldo tanpa akun."
-        />
-        <Choice
-          href="/akun"
-          icon={<UserOutlined />}
-          title="Masuk atau daftar akun"
-          text="Tambah kendaraan sendiri dan parkir pakai QR di HP, tanpa kartu."
-        />
-      </Flex>
+    <Shell hero={hasToday ? undefined : <BuyTicketHero />}>
+      <div style={{ display: "grid", gap: 16 }}>
+        <SavedTickets {...saved} />
+        {hasToday && (
+          <Link href="/karcis/beli">
+            <Button size="large" block icon={<PlusOutlined />} tabIndex={-1}>
+              Beli karcis lagi
+            </Button>
+          </Link>
+        )}
+        <h2 style={{ fontSize: 18, margin: 0 }}>Punya kartu atau QR kendaraan?</h2>
+        <div style={{ display: "flex", gap: 12 }}>
+          <Tile href="/saldo" mark={<WalletOutlined />} title="Cek saldo" />
+          <Tile href="/isi-saldo" mark={<QrisMark />} title="Isi saldo" />
+        </div>
+        <Link href="/akun" className="choice" style={{ padding: 20 }}>
+          <UserOutlined style={{ fontSize: 30, color: "var(--link)" }} />
+          <span style={{ flex: 1 }}>
+            <strong style={{ display: "block", fontSize: 18 }}>Masuk atau daftar</strong>
+            <span style={{ color: "var(--muted)" }}>Parkir pakai QR di HP, tanpa kartu.</span>
+          </span>
+          <RightOutlined style={{ color: "var(--link)" }} />
+        </Link>
+      </div>
     </Shell>
   );
 }

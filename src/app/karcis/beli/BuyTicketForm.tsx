@@ -8,12 +8,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { TrialPaymentNote, Note } from "@/components/Note";
-import { CheckoutNotice } from "@/components/CheckoutNotice";
+import { VehicleIcon } from "@/components/ParkingScene";
 import { PlateInput, PlateView } from "@/components/PlateInput";
+import { QrisMark } from "@/components/QrisCard";
 import { QrisPayment } from "@/components/QrisPayment";
 import { cleanPlate, formatPlate, rupiah, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType } from "@/lib/format";
 import { ticketOutcomeText } from "@/lib/outcome";
-import { BRAND } from "@/lib/theme";
 import { saveTicket, ticketHref } from "@/lib/tickets";
 import { clearTicketOrder, loadTicketOrder, saveTicketOrder, type TicketOrder } from "@/lib/ticketOrder";
 import { needsNewPayment } from "@/lib/topup";
@@ -24,8 +24,6 @@ const MAX_DAYS_AHEAD = 30;
 /** Daftar lokasi yang ditampilkan sekaligus; sisanya lewat pencarian. */
 const MAX_LOCATIONS_SHOWN = 30;
 
-const VEHICLE_ICON: Record<VehicleType, string> = { motor: "🏍️", mobil: "🚗", truk_bus: "🚌" };
-
 const STEPS = ["Lokasi", "Kendaraan", "Tanggal", "Plat nomor", "Periksa dan bayar"] as const;
 type Step = 0 | 1 | 2 | 3 | 4;
 
@@ -34,28 +32,9 @@ type Location = { id: string; name: string; area_name: string; tenant_name: stri
 /** Tombol pilihan besar (lokasi, kendaraan, tanggal). */
 function Option({ selected, onClick, children }: { selected?: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      style={{
-        width: "100%",
-        minHeight: 56,
-        padding: "12px 16px",
-        textAlign: "left",
-        font: "inherit",
-        color: BRAND.ink,
-        background: selected ? BRAND.brandLight : "#fff",
-        border: `2px solid ${selected ? BRAND.brand : BRAND.line}`,
-        borderRadius: 10,
-        cursor: "pointer",
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-      }}
-    >
+    <button type="button" className="choice" onClick={onClick} aria-pressed={Boolean(selected)}>
       <span style={{ flex: 1 }}>{children}</span>
-      {selected && <CheckCircleFilled style={{ color: BRAND.brand, fontSize: 22 }} />}
+      {selected && <CheckCircleFilled style={{ color: "var(--link)", fontSize: 22 }} />}
     </button>
   );
 }
@@ -195,14 +174,10 @@ export function BuyTicketForm() {
   if (order) {
     return (
       <Flex vertical gap={16}>
-        <PlateView plate={formatPlate(cleanPlate(order.body.plate))} />
-        <Typography.Text style={{ textAlign: "center" }}>
-          Karcis {VEHICLE_LABEL[order.body.vehicle_type]} · {dayjs(order.body.use_date).format("dddd, D MMMM YYYY")}
-          {order.area_name ? ` · ${order.area_name}` : ""}
-        </Typography.Text>
         <QrisPayment
           key={order.payment.payment_id}
           payment={order.payment}
+          plate={formatPlate(cleanPlate(order.body.plate))}
           onRestart={() => {
             clearTicketOrder();
             pending.current = null;
@@ -225,7 +200,7 @@ export function BuyTicketForm() {
         <Typography.Text strong>
           Langkah {step + 1} dari {STEPS.length}: {STEPS[step]}
         </Typography.Text>
-        <Progress percent={((step + 1) / STEPS.length) * 100} showInfo={false} strokeColor={BRAND.brand} />
+        <Progress percent={((step + 1) / STEPS.length) * 100} showInfo={false} strokeColor="var(--link)" />
       </div>
 
       {step === 0 && (
@@ -233,9 +208,6 @@ export function BuyTicketForm() {
           <Typography.Title level={4} style={{ margin: 0 }}>
             Di mana Anda parkir?
           </Typography.Title>
-          <Typography.Text type="secondary">
-            Daftar ini hanya berisi lokasi parkir yang dikelola Park-On.
-          </Typography.Text>
           <Input
             prefix={<SearchOutlined />}
             placeholder="Ketik nama jalan atau lokasi"
@@ -296,12 +268,12 @@ export function BuyTicketForm() {
                 next();
               }}
             >
-              <span style={{ fontSize: 28, marginRight: 12 }} aria-hidden>
-                {VEHICLE_ICON[t]}
+              <span style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                <span style={{ color: "var(--link)", display: "flex" }}>
+                  <VehicleIcon type={t} size={36} />
+                </span>
+                <strong style={{ fontSize: 20 }}>{VEHICLE_LABEL[t]}</strong>
               </span>
-              <Typography.Text strong style={{ fontSize: 20 }}>
-                {VEHICLE_LABEL[t]}
-              </Typography.Text>
             </Option>
           ))}
         </Flex>
@@ -356,16 +328,9 @@ export function BuyTicketForm() {
               disabledDate={(d) => d.isBefore(today, "day") || d.isAfter(today.add(MAX_DAYS_AHEAD, "day"), "day")}
             />
           )}
-          <Alert
-            type="info"
-            showIcon
-            message={
-              <>
-                Karcis hanya berlaku di <b>lokasi parkir Park-On {q?.area_name ?? location?.area_name}</b>, di tanggal yang dipilih,
-                pukul 00.00 sampai 23.59. Tidak berlaku di parkir yang bukan dikelola Park-On.
-              </>
-            }
-          />
+          <Note style={{ marginTop: 0 }}>
+            Karcis berlaku di semua lokasi Park-On {q?.area_name ?? location?.area_name} pada tanggal itu, sampai pukul 23.59.
+          </Note>
           {quote.isFetching && !q ? <Skeleton.Input active /> : priceLine}
           {quote.isError && <Alert type="error" showIcon message={quote.error.message} />}
           <Button type="primary" size="large" block disabled={!useDate || !accepted} onClick={next}>
@@ -387,7 +352,7 @@ export function BuyTicketForm() {
             </Typography.Title>
             <PlateInput id="plate" value={plateRaw} onChange={setPlateRaw} autoFocus />
             <Note style={{ marginTop: 0 }}>
-              Contoh: N 1234 AB. Karcis hanya berlaku untuk plat ini dan tidak bisa diubah setelah dibayar.
+              Karcis hanya berlaku untuk plat ini dan tidak bisa diubah setelah dibayar.
             </Note>
             <Button type="primary" size="large" block htmlType="submit" disabled={plate.length < 3}>
               Lanjut
@@ -401,24 +366,23 @@ export function BuyTicketForm() {
           <Typography.Title level={4} style={{ margin: 0 }}>
             Periksa plat nomor
           </Typography.Title>
-          <Typography.Text>Pastikan sama persis dengan plat kendaraan Anda. Salah plat, karcis ditolak petugas.</Typography.Text>
+          <Typography.Text>Salah plat, karcis ditolak petugas.</Typography.Text>
           <PlateView plate={formatPlate(plate)} />
           <Card size="small">
             <Flex vertical gap={4}>
               <Typography.Text>
-                {vehicleType && `${VEHICLE_ICON[vehicleType]} ${VEHICLE_LABEL[vehicleType]}`} ·{" "}
+                {vehicleType && VEHICLE_LABEL[vehicleType]} ·{" "}
                 {useDate?.format("dddd, D MMMM YYYY")}
               </Typography.Text>
               {location && (
                 <Typography.Text type="secondary">
-                  <EnvironmentOutlined /> {locationLabel(location)}. Karcis berlaku di lokasi Park-On {q?.area_name ?? location.area_name}.
+                  <EnvironmentOutlined /> {locationLabel(location)}, {q?.area_name ?? location.area_name}
                 </Typography.Text>
               )}
               {priceLine}
             </Flex>
           </Card>
-          <CheckoutNotice kind="ticket" />
-          <Button type="primary" size="large" block loading={buy.isPending} disabled={!accepted} onClick={() => buy.mutate()}>
+          <Button type="primary" size="large" block loading={buy.isPending} disabled={!accepted} iconPosition="end" icon={<QrisMark />} onClick={() => buy.mutate()}>
             {accepted ? `Plat benar, bayar ${rupiah(q.price!)}` : "Bayar"}
           </Button>
           <Button size="large" block onClick={() => setStep(3)}>

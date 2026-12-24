@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Karcis parkir" };
 
 export default function TicketPage() {
   return (
-    <Shell title="Karcis parkir" back="/">
+    <Shell title="Karcis" back="/">
       <DigitalTicket />
     </Shell>
   );
