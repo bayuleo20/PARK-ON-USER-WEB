@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { BalanceCard } from "@/components/BalanceCard";
 import { QrisMark } from "@/components/QrisCard";
-import { Members } from "./Members";
+import { LeaveWallet, MembersRow } from "./Members";
 import { PlateQRButton, PlateQRManage } from "./PlateQR";
 import { TopupModal } from "./TopupModal";
 
@@ -21,7 +21,7 @@ const CARD_STATUS: Record<Wallet["cards"][number]["status"], { color: string; te
 
 /**
  * Satu saldo untuk satu kendaraan. Yang sering dipakai (saldo, QR, isi saldo) tampil besar;
- * yang jarang dan berisiko (ganti/matikan QR, blokir kartu, anggota) disimpan di "Kelola".
+ * yang jarang dan berisiko (ganti/matikan QR, blokir kartu, keluar) disimpan di "Kelola".
  */
 export function WalletCard({ wallet: v }: { wallet: Wallet }) {
   const qc = useQueryClient();
@@ -57,11 +57,12 @@ export function WalletCard({ wallet: v }: { wallet: Wallet }) {
         <Button size="large" block iconPosition="end" icon={<QrisMark />} onClick={() => setTopup(true)}>
           Isi saldo
         </Button>
+        <MembersRow wallet={v} />
       </Flex>
 
       <Collapse
         ghost
-        style={{ marginTop: 4, marginInline: -16 }}
+        style={{ marginTop: 0, marginInline: -16 }}
         items={[
           {
             key: "manage",
@@ -114,7 +115,7 @@ export function WalletCard({ wallet: v }: { wallet: Wallet }) {
                     )}
                   />
                 )}
-                <Members wallet={v} />
+                <LeaveWallet wallet={v} />
               </>
             ),
           },

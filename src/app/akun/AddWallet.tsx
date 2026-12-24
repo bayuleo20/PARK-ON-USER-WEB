@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Button, Flex, Form, Input, Modal, Radio } from "antd";
+import { Alert, App, Button, Flex, Form, Modal, Radio } from "antd";
+import Link from "next/link";
 import { useState } from "react";
 import { api, unwrap } from "@/api/client";
 import { Note } from "@/components/Note";
@@ -10,24 +11,23 @@ import { cleanPlate, formatPlate, VEHICLE_LABEL, VEHICLE_TYPES, type VehicleType
 
 /** Tambah kendaraan sendiri, atau ikut memakai saldo orang lain dengan kode undangan. */
 export function AddWallet({ first }: { first: boolean }) {
-  const [open, setOpen] = useState<"vehicle" | "join" | null>(null);
-  const close = () => setOpen(null);
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return (
     <>
       <Flex vertical gap={8}>
-        <Button type={first ? "primary" : "default"} size="large" block onClick={() => setOpen("vehicle")}>
+        <Button type={first ? "primary" : "default"} size="large" block onClick={() => setOpen(true)}>
           Tambah kendaraan
         </Button>
-        <Button size="large" block onClick={() => setOpen("join")}>
-          Pakai kode undangan
-        </Button>
+        <Link href="/gabung">
+          <Button size="large" block tabIndex={-1}>
+            Gabung saldo bersama
+          </Button>
+        </Link>
         <Note center>Punya kartu? Hubungkan dari app Park-On.</Note>
       </Flex>
-      <Modal open={open === "vehicle"} title="Tambah kendaraan" footer={null} destroyOnHidden onCancel={close}>
+      <Modal open={open} title="Tambah kendaraan" footer={null} destroyOnHidden onCancel={close}>
         <VehicleForm onDone={close} />
-      </Modal>
-      <Modal open={open === "join"} title="Pakai kode undangan" footer={null} destroyOnHidden onCancel={close}>
-        <JoinForm onDone={close} />
       </Modal>
     </>
   );
@@ -64,31 +64,6 @@ function VehicleForm({ onDone }: { onDone: () => void }) {
       {add.isError && <Alert type="error" showIcon message={add.error.message} style={{ marginBottom: 16 }} />}
       <Button type="primary" htmlType="submit" size="large" block loading={add.isPending}>
         Tambahkan
-      </Button>
-    </Form>
-  );
-}
-
-function JoinForm({ onDone }: { onDone: () => void }) {
-  const done = useDone(onDone);
-  const join = useMutation({
-    mutationFn: (v: { code: string }) => unwrap(api.POST("/v1/user/invitations/accept", { body: { code: v.code.trim() } })),
-    onSuccess: (w) => done(`Anda sekarang bisa memakai saldo ${formatPlate(w.plate_no)}.`),
-  });
-  return (
-    <Form layout="vertical" requiredMark={false} onFinish={(v) => join.mutate(v)}>
-      <Form.Item
-        name="code"
-        label="Kode undangan"
-        extra="Minta kode dari pemilik saldo. Pemilik membuatnya di bagian Kelola."
-        normalize={(v: string) => v.toUpperCase()}
-        rules={[{ required: true, whitespace: true, message: "Isi kode undangan" }]}
-      >
-        <Input className="mono" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="K7Q2-M9XT-4H" />
-      </Form.Item>
-      {join.isError && <Alert type="error" showIcon message={join.error.message} style={{ marginBottom: 16 }} />}
-      <Button type="primary" htmlType="submit" size="large" block loading={join.isPending}>
-        Gabung
       </Button>
     </Form>
   );

@@ -35,10 +35,10 @@ export function ParkingScene({ children, type = "motor", scale = 0.82, style }: 
   );
 }
 
-/** Kepala karcis: logo, judul, dan jenis kendaraan. */
-export function ParkingHeader({ title, type, note }: { title: string; type?: VehicleType; note?: string }) {
+/** Kepala karcis: logo, judul, dan jenis kendaraan. `vehicle` hanya mengganti gambarnya, tanpa menulis jenisnya. */
+export function ParkingHeader({ title, type, note, vehicle = type }: { title: string; type?: VehicleType; note?: string; vehicle?: VehicleType }) {
   return (
-    <ParkingScene type={type}>
+    <ParkingScene type={vehicle}>
       <div style={{ padding: "14px 96px 10px 20px" }}>
         <Brand height={16} />
         <h2 style={{ fontSize: 24, lineHeight: 1.15, marginTop: 8 }}>{title}</h2>
