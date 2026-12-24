@@ -1,6 +1,6 @@
 "use client";
 
-import { PlusOutlined, RightOutlined, TagOutlined, UserOutlined, WalletOutlined } from "@ant-design/icons";
+import { PlusOutlined, RightOutlined, TagOutlined, UsergroupAddOutlined, UserOutlined, WalletOutlined } from "@ant-design/icons";
 import { Button } from "antd";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -39,6 +39,19 @@ function Tile({ href, mark, title }: { href: string; mark: ReactNode; title: str
   );
 }
 
+function Choice({ href, icon, title, text }: { href: string; icon: ReactNode; title: string; text: string }) {
+  return (
+    <Link href={href} className="choice" style={{ padding: 20 }}>
+      <span style={{ fontSize: 30, lineHeight: 1, color: "var(--link)" }}>{icon}</span>
+      <span style={{ flex: 1 }}>
+        <strong style={{ display: "block", fontSize: 18 }}>{title}</strong>
+        <span style={{ color: "var(--muted)" }}>{text}</span>
+      </span>
+      <RightOutlined style={{ color: "var(--link)" }} />
+    </Link>
+  );
+}
+
 /** Beranda, sama dengan app pengguna. Karcis, cek saldo, dan isi saldo tidak perlu akun. */
 export default function Home() {
   const saved = useSavedTickets();
@@ -59,14 +72,8 @@ export default function Home() {
           <Tile href="/saldo" mark={<WalletOutlined />} title="Cek saldo" />
           <Tile href="/isi-saldo" mark={<QrisMark />} title="Isi saldo" />
         </div>
-        <Link href="/akun" className="choice" style={{ padding: 20 }}>
-          <UserOutlined style={{ fontSize: 30, color: "var(--link)" }} />
-          <span style={{ flex: 1 }}>
-            <strong style={{ display: "block", fontSize: 18 }}>Masuk atau daftar</strong>
-            <span style={{ color: "var(--muted)" }}>Parkir pakai QR di HP, tanpa kartu.</span>
-          </span>
-          <RightOutlined style={{ color: "var(--link)" }} />
-        </Link>
+        <Choice href="/akun" icon={<UserOutlined />} title="Masuk atau daftar" text="Parkir pakai QR di HP, tanpa kartu." />
+        <Choice href="/gabung" icon={<UsergroupAddOutlined />} title="Gabung saldo bersama" text="Punya kode undangan dari keluarga atau teman?" />
       </div>
     </Shell>
   );

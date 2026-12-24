@@ -77,7 +77,7 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
 - Gambar unduhan dibuat di `src/lib/cardImage.ts` dan harus sama bentuknya dengan kartu di layar. Tombolnya `ImageActions`
   (Unduh dan Bagikan berdampingan). Bagikan hanya tampil di HTTPS.
 - Komponen Ant Design dipakai di komponen client (`"use client"`); `Typography.Title` dkk. tidak jalan di server component.
-- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`, `/bantuan`.
+- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/saldo`, `/isi-saldo`, `/masuk`, `/gabung`, `/akun`, `/bantuan`.
 
 ## Aturan UI untuk semua kalangan (Bayu, 2026-12-21)
 
@@ -87,7 +87,10 @@ Pengguna web ini siapa saja: wisatawan, warga lokal, orang tua, HP murah, layar 
 - Satu pertanyaan per layar untuk alur panjang (beli karcis). Pilihan berupa tombol besar, bukan dropdown atau kalender kecil.
 - Plat selalu dikonfirmasi dengan tampilan seperti plat asli (`PlateView`) sebelum bayar, karena karcis tidak bisa diubah.
 - Halaman karcis menggambar QR langsung dari alamat tanpa menunggu server. Status diperbarui saat server menjawab.
-- Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan dan mengatur anggota di bagian "Kelola", bukan di tampilan utama.
+- Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu, keluar dari saldo) disimpan di bagian "Kelola", bukan di tampilan utama.
+- Anggota saldo bersama (Bayu, 2026-12-24), sama dengan app: diatur dari kartu kendaraan. Undangan berupa kode atau tautan
+  `/gabung#<kode>` (kode setelah `#`, jangan di query), jangan dibuat QR supaya tidak tertukar dengan QR kendaraan dan QRIS.
+  `/gabung` publik: kode dulu, lalu masuk, lalu bergabung otomatis, lalu diarahkan membuat QR kendaraan sendiri.
 - Bahasa awam dan sapaan "Anda". Hindari istilah teknis. Tulis "keluar", bukan "checkout"; peringatannya memakai
   `CheckoutNotice` dan hanya tampil di layar QR.
   "QR plat" ditulis "QR kendaraan" (nama di API tetap QR plat).
