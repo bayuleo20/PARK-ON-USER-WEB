@@ -1,10 +1,10 @@
 "use client";
 
-import { Button, Card, Flex, Statistic, Typography } from "antd";
+import { Button } from "antd";
 import { useState } from "react";
-import { CheckoutNotice } from "@/components/CheckoutNotice";
+import { BalanceCard } from "@/components/BalanceCard";
+import { QrisMark } from "@/components/QrisCard";
 import { VehicleProofForm, type Identified } from "@/components/VehicleProofForm";
-import { formatPlate, VEHICLE_LABEL } from "@/lib/format";
 import { PublicTopup } from "../isi-saldo/TopupForm";
 
 export function BalanceForm() {
@@ -25,20 +25,13 @@ export function BalanceForm() {
     );
   }
   return (
-    <Flex vertical gap={16}>
-      <Card>
-        <Typography.Text type="secondary">
-          <span className="mono">{formatPlate(vehicle.plate_no)}</span> · {VEHICLE_LABEL[vehicle.vehicle_type]}
-        </Typography.Text>
-        <Statistic title="Saldo parkir" value={vehicle.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
-        <Button type="primary" block size="large" style={{ marginTop: 12 }} onClick={() => setTopup(true)}>
-          Isi saldo
-        </Button>
-      </Card>
-      <CheckoutNotice kind="balance" />
-      <Button type="link" onClick={() => setFound(null)}>
+    <BalanceCard balance={vehicle.balance} plate={vehicle.plate_no} type={vehicle.vehicle_type}>
+      <Button type="primary" block size="large" iconPosition="end" icon={<QrisMark />} onClick={() => setTopup(true)}>
+        Isi saldo
+      </Button>
+      <Button type="link" block onClick={() => setFound(null)} style={{ marginTop: 4 }}>
         Cek kendaraan lain
       </Button>
-    </Flex>
+    </BalanceCard>
   );
 }

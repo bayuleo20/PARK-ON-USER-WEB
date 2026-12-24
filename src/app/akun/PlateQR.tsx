@@ -1,13 +1,16 @@
 "use client";
 
-import { DownloadOutlined, QrcodeOutlined } from "@ant-design/icons";
+import { QrcodeOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Button, Flex, Modal, Popconfirm, QRCode, Spin, Tag, Typography } from "antd";
+import { Alert, App, Button, Flex, Modal, Popconfirm, Spin, Tag, Typography } from "antd";
 import { useRef, useState } from "react";
 import { api, unwrap } from "@/api/client";
 import { CheckoutNotice } from "@/components/CheckoutNotice";
+import { ImageActions } from "@/components/ImageActions";
 import { Note } from "@/components/Note";
-import { formatPlate } from "@/lib/format";
+import { VehicleQrCard } from "@/components/TicketCard";
+import { parkingImage } from "@/lib/cardImage";
+import { formatPlate, type VehicleType } from "@/lib/format";
 
 /**
  * QR kendaraan (di API: QR plat): pengganti kartu untuk tap masuk/keluar, saldo yang sama. Setiap anggota punya QR sendiri.
@@ -29,34 +32,10 @@ function useCreateQr(walletId: string, onDone?: () => void) {
   });
 }
 
-/** Gambar siap cetak: QR, plat, dan catatan untuk pemegangnya. */
-function downloadQr(box: HTMLDivElement | null, plate: string) {
-  const canvas = box?.querySelector("canvas");
-  const out = document.createElement("canvas");
-  out.width = 1000;
-  out.height = 1280;
-  const g = out.getContext("2d");
-  if (!canvas || !g) return;
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, out.width, out.height);
-  g.imageSmoothingEnabled = false;
-  g.drawImage(canvas, 100, 100, 800, 800);
-  g.fillStyle = "#000";
-  g.textAlign = "center";
-  g.font = "700 96px sans-serif";
-  g.fillText(plate, 500, 1030);
-  g.font = "600 34px sans-serif";
-  g.fillText("QR kendaraan Park-On.", 500, 1120);
-  g.fillText("Tunjukkan ke petugas saat masuk dan keluar.", 500, 1170);
-  const a = document.createElement("a");
-  a.href = out.toDataURL("image/png");
-  a.download = `qr-park-on-${plate.replace(/ /g, "")}.png`;
-  a.click();
-}
-
 /** Tombol utama: tampilkan QR besar (atau buat QR jika belum ada). */
-export function PlateQRButton({ walletId, plateNo, active }: { walletId: string; plateNo: string; active: boolean }) {
+export function PlateQRButton({ walletId, plateNo, type, active }: { walletId: string; plateNo: string; type: VehicleType; active: boolean }) {
   const [open, setOpen] = useState(false);
+  const plate = formatPlate(plateNo);
   const qrBox = useRef<HTMLDivElement>(null);
   const create = useCreateQr(walletId, () => setOpen(true));
   const qr = useQuery({
@@ -70,40 +49,34 @@ export function PlateQRButton({ walletId, plateNo, active }: { walletId: string;
     <>
       {active ? (
         <Button type="primary" size="large" block icon={<QrcodeOutlined />} onClick={() => setOpen(true)}>
-          Tampilkan QR
+          Tampilkan QR kendaraan
         </Button>
       ) : (
-        <Button size="large" block icon={<QrcodeOutlined />} loading={create.isPending} onClick={() => create.mutate()}>
-          Buat QR
+        <Button type="primary" size="large" block icon={<QrcodeOutlined />} loading={create.isPending} onClick={() => create.mutate()}>
+          Buat QR kendaraan
         </Button>
       )}
-      <Modal open={open} onCancel={() => setOpen(false)} footer={null} centered destroyOnHidden title={`QR ${formatPlate(plateNo)}`}>
-        <Flex vertical align="center" gap={8}>
+      <Modal open={open} onCancel={() => setOpen(false)} footer={null} centered destroyOnHidden title="QR kendaraan" styles={{ content: { background: "var(--page)", padding: 16 }, header: { background: "none" } }}>
+        <Flex vertical gap={14}>
           {qr.isPending ? (
             <Spin size="large" style={{ padding: 48 }} />
           ) : qr.isError ? (
             <Alert type="error" showIcon message={qr.error.message} style={{ width: "100%" }} />
           ) : (
             <>
-              <div ref={qrBox} style={{ background: "#fff", padding: 8 }}>
-                <QRCode value={qr.data.qr} size={280} errorLevel="M" type="canvas" bgColor="#fff" color="#000" bordered={false} />
+              <VehicleQrCard qr={qr.data.qr} plate={plate} type={type} boxRef={qrBox} />
+              <div className="actions">
+                <ImageActions
+                  name={`QR kendaraan Park-On ${plate}`}
+                  draw={() => parkingImage(qrBox.current, { title: "QR kendaraan", note: "Potong saldo", plate, type })}
+                />
               </div>
-              <Typography.Title level={2} className="mono" style={{ margin: 0 }}>
-                {formatPlate(plateNo)}
-              </Typography.Title>
-              <Button block icon={<DownloadOutlined />} onClick={() => downloadQr(qrBox.current, formatPlate(plateNo))}>
-                Simpan gambar QR
-              </Button>
               <CheckoutNotice kind="balance" />
-              <Note center>
-                Naikkan kecerahan layar. Gambar QR boleh dicetak dan dibawa. Siapa pun yang memegangnya bisa parkir dengan saldo ini,
-                jadi berikan hanya ke orang yang Anda percaya.
+              <Note center style={{ marginTop: 0 }}>
+                Siapa pun yang memegang QR ini bisa parkir dengan saldo Anda.
               </Note>
             </>
           )}
-          <Button size="large" block onClick={() => setOpen(false)} style={{ marginTop: 8 }}>
-            Tutup
-          </Button>
         </Flex>
       </Modal>
     </>
@@ -128,7 +101,7 @@ export function PlateQRManage({ walletId, active }: { walletId: string; active: 
   return (
     <Flex vertical gap={8}>
       <Flex justify="space-between" align="center">
-        <Typography.Text strong>QR Anda</Typography.Text>
+        <Typography.Text strong>QR kendaraan Anda</Typography.Text>
         <Tag color={active ? "green" : "default"}>{active ? "Aktif" : "Mati"}</Tag>
       </Flex>
       {active ? (
@@ -158,7 +131,7 @@ export function PlateQRManage({ walletId, active }: { walletId: string; active: 
           </Popconfirm>
         </Flex>
       ) : (
-        <Typography.Text type="secondary">Belum ada QR aktif. Tekan Buat QR di atas untuk parkir tanpa kartu.</Typography.Text>
+        <Typography.Text type="secondary">Belum ada QR aktif. Tekan Buat QR kendaraan di atas untuk parkir tanpa kartu.</Typography.Text>
       )}
     </Flex>
   );

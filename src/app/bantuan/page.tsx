@@ -12,12 +12,12 @@ const FAQ = [
     a: "Tunjukkan QR karcis ke petugas parkir saat masuk. Saat keluar, tunjukkan QR yang sama lagi. Karcis hanya berlaku untuk plat yang tertulis dan di tanggal yang dipilih.",
   },
   {
-    q: "Kenapa wajib checkout (menunjukkan QR lagi) saat keluar?",
+    q: "Kenapa harus menunjukkan QR lagi saat keluar?",
     a: "Supaya parkir Anda tercatat selesai. Jika tidak, karcis tidak bisa dipakai lagi di lokasi lain, dan pemilik kartu ditagih lagi di lokasi parkir berikutnya.",
   },
   {
     q: "Sinyal di lokasi parkir lemah. Apakah karcis tetap bisa ditunjukkan?",
-    a: "QR karcis langsung tampil tanpa menunggu pengecekan ke server. Jika sama sekali tidak ada sinyal, halaman mungkin tidak bisa dibuka. Untuk berjaga-jaga, tekan Simpan gambar di halaman karcis setelah membeli, lalu tunjukkan gambar itu dari galeri.",
+    a: "QR karcis langsung tampil tanpa menunggu pengecekan ke server. Jika sama sekali tidak ada sinyal, halaman mungkin tidak bisa dibuka. Untuk berjaga-jaga, tekan Unduh di halaman karcis setelah membeli, lalu tunjukkan gambar itu dari galeri.",
   },
   {
     q: "Saya salah mengetik plat di karcis.",
@@ -64,7 +64,7 @@ export default function HelpPage() {
       <Typography.Title level={4}>Pertanyaan umum</Typography.Title>
       <Collapse
         size="large"
-        style={{ background: "#fff" }}
+        style={{ background: "var(--card)" }}
         items={FAQ.map((f, i) => ({ key: i, label: <Typography.Text strong>{f.q}</Typography.Text>, children: <p style={{ margin: 0 }}>{f.a}</p> }))}
       />
     </Shell>

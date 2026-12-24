@@ -67,9 +67,17 @@ Bahasa dokumentasi, komentar kode, dan teks UI: Indonesia. Nama identifier kode:
 - Cek/isi saldo tanpa login: scan atau unggah QR kendaraan (`QrReader`, dibaca di HP). Plat + 4 karakter terakhir UID kartu
   hanya cadangan dan terlipat. Backend menjawab 404 yang sama untuk semua sebab. Kamera langsung hanya jalan di HTTPS;
   di HTTP tombol Scan QR membuka aplikasi kamera.
-- Warna, font, dan logo: `BRAND` dan `theme` di `src/lib/theme.ts`. Teks di atas oranye memakai `ink`.
+- Warna, font, dan logo: `BRAND` dan `themeFor()` di `src/lib/theme.ts`, dengan pasangan variabel CSS di `globals.css`.
+  Teks di atas oranye memakai `ink`. Mode gelap mengikuti pengaturan HP; cek setiap layar di terang dan gelap.
+- Tampilan sama dengan app pengguna (Bayu, 2026-12-24). Semua yang berurusan dengan parkir (karcis, QR kendaraan, saldo, beli
+  karcis) memakai gambar parkir `ParkingScene` dan `Ticket`.
+- QRIS hanya untuk membayar: `QrisCard` (standar nasional ASPI, tanpa gambar parkir atau logo Park-On), dan tombol yang
+  berujung membayar memakai logo `QrisMark`. Ikon QR biasa hanya untuk QR parkir. Tulis "QR karcis" atau "QR kendaraan",
+  jangan "QR" saja.
+- Gambar unduhan dibuat di `src/lib/cardImage.ts` dan harus sama bentuknya dengan kartu di layar. Tombolnya `ImageActions`
+  (Unduh dan Bagikan berdampingan). Bagikan hanya tampil di HTTPS.
 - Komponen Ant Design dipakai di komponen client (`"use client"`); `Typography.Title` dkk. tidak jalan di server component.
-- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/kartu`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`, `/bantuan`.
+- Path URL dalam bahasa Indonesia: `/karcis/beli`, `/karcis`, `/saldo`, `/isi-saldo`, `/masuk`, `/akun`, `/bantuan`.
 
 ## Aturan UI untuk semua kalangan (Bayu, 2026-12-21)
 
@@ -80,8 +88,8 @@ Pengguna web ini siapa saja: wisatawan, warga lokal, orang tua, HP murah, layar 
 - Plat selalu dikonfirmasi dengan tampilan seperti plat asli (`PlateView`) sebelum bayar, karena karcis tidak bisa diubah.
 - Halaman karcis menggambar QR langsung dari alamat tanpa menunggu server. Status diperbarui saat server menjawab.
 - Aksi yang jarang dan berisiko (ganti/matikan QR, blokir kartu) disimpan dan mengatur anggota di bagian "Kelola", bukan di tampilan utama.
-- Bahasa awam dan sapaan "Anda". Hindari istilah teknis. "Checkout" boleh dipakai bersama penjelasannya
-  ("tunjukkan QR lagi ke petugas saat keluar"); peringatan wajib checkout memakai `CheckoutNotice`,
+- Bahasa awam dan sapaan "Anda". Hindari istilah teknis. Tulis "keluar", bukan "checkout"; peringatannya memakai
+  `CheckoutNotice` dan hanya tampil di layar QR.
   "QR plat" ditulis "QR kendaraan" (nama di API tetap QR plat).
 - QR di lokasi parkir bisa mengarah ke `/karcis/beli?lokasi=<location_id>` supaya lokasi terisi otomatis.
 - Nomor WhatsApp CS dari env `NEXT_PUBLIC_PARKON_CS_WHATSAPP`, tidak ditulis di repo.

@@ -4,7 +4,7 @@ import { Input } from "antd";
 import type { CSSProperties } from "react";
 
 /** Tampilan seperti plat nomor asli: huruf besar, tebal, berbingkai hitam. */
-export const PLATE_STYLE: CSSProperties = {
+const PLATE_STYLE: CSSProperties = {
   background: "#fff",
   color: "#000",
   border: "3px solid #000",
@@ -12,8 +12,9 @@ export const PLATE_STYLE: CSSProperties = {
   fontWeight: 700,
   fontSize: 28,
   textAlign: "center",
-  letterSpacing: "0.08em",
+  letterSpacing: "0.06em",
   height: 64,
+  fontFamily: "'Plus Jakarta Sans Variable', 'Inter Variable', sans-serif",
 };
 
 /** Isian plat nomor. Dipakai di Form.Item (value/onChange dari Form) atau berdiri sendiri. */
@@ -21,7 +22,6 @@ export function PlateInput(props: { value?: string; onChange?: (v: string) => vo
   return (
     <Input
       id={props.id}
-      className="mono"
       value={props.value}
       onChange={(e) => props.onChange?.(e.target.value.toUpperCase())}
       placeholder="N 1234 AB"
@@ -35,11 +35,7 @@ export function PlateInput(props: { value?: string; onChange?: (v: string) => vo
   );
 }
 
-/** Plat yang sudah diisi, untuk layar konfirmasi. */
+/** Plat yang sudah diisi, dengan jarak seperti plat asli. */
 export function PlateView({ plate }: { plate: string }) {
-  return (
-    <div className="mono" style={{ ...PLATE_STYLE, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 32 }}>
-      {plate}
-    </div>
-  );
+  return <span className="plate">{plate}</span>;
 }

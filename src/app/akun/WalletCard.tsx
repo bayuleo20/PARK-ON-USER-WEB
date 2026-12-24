@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Button, Card, Collapse, Divider, Flex, List, Popconfirm, Statistic, Tag, Typography } from "antd";
+import { Alert, App, Button, Collapse, Divider, Flex, List, Popconfirm, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
-import { formatPlate, VEHICLE_LABEL } from "@/lib/format";
+import { BalanceCard } from "@/components/BalanceCard";
+import { QrisMark } from "@/components/QrisCard";
 import { Members } from "./Members";
 import { PlateQRButton, PlateQRManage } from "./PlateQR";
 import { TopupModal } from "./TopupModal";
@@ -40,30 +41,27 @@ export function WalletCard({ wallet: v }: { wallet: Wallet }) {
   const active = v.cards.filter((c) => c.status === "assigned").length;
 
   return (
-    <Card
-      title={
-        <span>
-          <span className="mono" style={{ fontSize: 22 }}>{formatPlate(v.plate_no)}</span>{" "}
-          <Typography.Text type="secondary" style={{ fontWeight: 400 }}>
-            {VEHICLE_LABEL[v.vehicle_type]}
-          </Typography.Text>
-        </span>
-      }
+    <BalanceCard
+      label={v.members.length > 1 ? `Saldo bersama (${v.members.length} orang)` : "Saldo parkir"}
+      balance={v.balance}
+      plate={v.plate_no}
+      type={v.vehicle_type}
     >
-      {!v.active && <Alert type="error" showIcon message="Kendaraan ini dinonaktifkan. Hubungi CS Park-On." style={{ marginBottom: 12 }} />}
-      <Statistic title={v.members.length > 1 ? `Saldo bersama (${v.members.length} orang)` : "Saldo parkir"} value={v.balance} prefix="Rp" groupSeparator="." valueStyle={{ fontSize: 36, fontWeight: 700 }} />
-      <Flex gap={8} style={{ marginTop: 12 }}>
-        <div style={{ flex: 1 }}>
-          <PlateQRButton walletId={v.id} plateNo={v.plate_no} active={v.qr_active} />
-        </div>
-        <Button size="large" style={{ flex: 1 }} type={v.qr_active ? "default" : "primary"} onClick={() => setTopup(true)}>
+      <Flex vertical gap={10}>
+        {!v.active ? (
+          <Alert type="error" showIcon message="Kendaraan ini dinonaktifkan. Hubungi CS Park-On." />
+        ) : (
+          v.balance === 0 && <Alert type="warning" showIcon message="Saldo kosong. Isi saldo sebelum parkir." />
+        )}
+        <PlateQRButton walletId={v.id} plateNo={v.plate_no} type={v.vehicle_type} active={v.qr_active} />
+        <Button size="large" block iconPosition="end" icon={<QrisMark />} onClick={() => setTopup(true)}>
           Isi saldo
         </Button>
       </Flex>
 
       <Collapse
         ghost
-        style={{ marginTop: 12, marginInline: -16 }}
+        style={{ marginTop: 4, marginInline: -16 }}
         items={[
           {
             key: "manage",
@@ -123,6 +121,6 @@ export function WalletCard({ wallet: v }: { wallet: Wallet }) {
         ]}
       />
       <TopupModal open={topup} wallet={v} onClose={() => setTopup(false)} />
-    </Card>
+    </BalanceCard>
   );
 }

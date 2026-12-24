@@ -1,14 +1,16 @@
 "use client";
 
-import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Flex, QRCode, Spin, Typography } from "antd";
+import { Alert, Button, Flex, Spin } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { api, ApiError, unwrap, type Schemas } from "@/api/client";
 import { CheckoutNotice } from "@/components/CheckoutNotice";
+import { ImageActions } from "@/components/ImageActions";
 import { Note } from "@/components/Note";
-import { formatPlate, VEHICLE_LABEL, type VehicleType } from "@/lib/format";
+import { TicketCard } from "@/components/TicketCard";
+import { parkingImage } from "@/lib/cardImage";
+import { formatPlate, type VehicleType } from "@/lib/format";
 import { findSavedTicket, saveTicket } from "@/lib/tickets";
 
 type Ticket = Schemas["DigitalTicket"];
@@ -34,16 +36,16 @@ function statusOf(t: Ticket): Status {
     };
   if (t.parked_location_name)
     return {
-      type: "warning",
+      type: "success",
       title: `Sedang parkir di ${t.parked_location_name}`,
-      text: "Saat keluar, tunjukkan QR ini lagi ke petugas. Jika tidak, karcis tidak bisa dipakai di lokasi lain.",
+      text: "Saat keluar, tunjukkan QR ini lagi ke petugas.",
     };
   if (!dayjs().isBefore(dayjs(t.valid_until))) return { type: "info", title: "Karcis sudah berakhir", text: `Berlaku ${date}.` };
   if (dayjs().isBefore(dayjs(t.valid_from))) return { type: "info", title: "Belum bisa dipakai", text: `Karcis berlaku ${date}.` };
   return {
     type: "success",
     title: "Karcis berlaku hari ini",
-    text: "Sampai pukul 23.59. Tunjukkan QR ini ke petugas saat masuk, dan sekali lagi saat keluar (checkout).",
+    text: "Sampai pukul 23.59.",
   };
 }
 
@@ -84,33 +86,6 @@ export function DigitalTicket() {
   const vehicleType = (t?.vehicle_type ?? saved?.vehicle_type) as VehicleType | undefined;
   const areaName = t?.area_name ?? saved?.area_name;
 
-  function download() {
-    const canvas = qrBox.current?.querySelector("canvas");
-    if (!canvas || !plate) return;
-    // Gambar baru dengan tepi putih dan plat, supaya tetap terbaca di galeri bermode gelap.
-    const out = document.createElement("canvas");
-    out.width = 720;
-    out.height = 860;
-    const g = out.getContext("2d");
-    if (!g) return;
-    g.fillStyle = "#fff";
-    g.fillRect(0, 0, out.width, out.height);
-    g.imageSmoothingEnabled = false;
-    g.drawImage(canvas, 60, 60, 600, 600);
-    g.fillStyle = "#000";
-    g.textAlign = "center";
-    g.font = "bold 56px sans-serif";
-    g.fillText(formatPlate(plate), 360, 740);
-    if (useDate) {
-      g.font = "32px sans-serif";
-      g.fillText(dayjs(useDate).format("D MMMM YYYY"), 360, 800);
-    }
-    const a = document.createElement("a");
-    a.href = out.toDataURL("image/png");
-    a.download = `karcis-${plate}-${useDate ?? ""}.png`;
-    a.click();
-  }
-
   if (hash === null) {
     return (
       <Flex justify="center" style={{ padding: 64 }}>
@@ -147,46 +122,36 @@ export function DigitalTicket() {
         }
       : { type: "info", title: "Memeriksa status karcis…" };
 
+  const shown = plate && formatPlate(plate);
+  const usable = status.type !== "error";
   return (
-    <Card styles={{ body: { padding: 16 } }}>
-      <Flex vertical align="center" gap={12}>
-        <Alert
-          type={status.type}
-          showIcon
-          message={<Typography.Text strong style={{ fontSize: 18 }}>{status.title}</Typography.Text>}
-          description={status.text}
-          style={{ width: "100%" }}
-        />
-        <div ref={qrBox} style={{ background: "#fff", padding: 8 }}>
-          <QRCode value={window.location.href} size={280} errorLevel="M" type="canvas" bgColor="#fff" color="#000" bordered={false} />
+    <div style={{ display: "grid", gap: 16 }}>
+      <Alert type={status.type} showIcon message={<strong style={{ fontSize: 18 }}>{status.title}</strong>} description={status.text} />
+      <TicketCard qr={window.location.href} plate={shown} date={useDate} type={vehicleType} areaName={areaName} boxRef={qrBox} />
+      {usable && !t?.parked_location_name && <CheckoutNotice kind="ticket" />}
+      <Note center style={{ marginTop: 0 }}>
+        Karcis tidak bisa diterbitkan ulang. Unduh gambarnya sebagai cadangan.
+      </Note>
+      {usable && (
+        <div className="actions action-bar">
+          <ImageActions
+            name={`Karcis Park-On ${shown ?? ""} ${useDate ?? ""}`.trim()}
+            disabled={!shown}
+            draw={() =>
+              parkingImage(qrBox.current, {
+                title: "Karcis parkir",
+                note: "Harian",
+                plate: shown!,
+                type: vehicleType,
+                fields: [
+                  ...(useDate ? [["Berlaku", dayjs(useDate).format("D MMMM YYYY")] as [string, string]] : []),
+                  ...(areaName ? [["Daerah", areaName] as [string, string]] : []),
+                ],
+              })
+            }
+          />
         </div>
-        <Note center style={{ marginTop: 0 }}>
-          Naikkan kecerahan layar agar QR mudah dipindai.
-        </Note>
-        {plate ? (
-          <Typography.Title level={1} className="mono" style={{ margin: 0 }}>
-            {formatPlate(plate)}
-          </Typography.Title>
-        ) : (
-          <Spin />
-        )}
-        {(vehicleType || useDate) && (
-          <Typography.Text strong style={{ fontSize: 18, textAlign: "center" }}>
-            {[vehicleType && VEHICLE_LABEL[vehicleType], useDate && dayjs(useDate).format("dddd, D MMMM YYYY")].filter(Boolean).join(" · ")}
-          </Typography.Text>
-        )}
-        {areaName && <Typography.Text type="secondary">Berlaku di lokasi Park-On {areaName}</Typography.Text>}
-        {status.type !== "error" && <CheckoutNotice kind="ticket" />}
-        <Flex gap={8} style={{ width: "100%" }}>
-          <Button block icon={<DownloadOutlined />} onClick={download} disabled={!plate}>
-            Simpan gambar
-          </Button>
-          <Button block icon={<ReloadOutlined />} loading={ticket.isFetching} onClick={() => ticket.refetch()}>
-            Muat ulang
-          </Button>
-        </Flex>
-        <Note center>Jangan bagikan QR ini. Karcis hanya berlaku untuk plat di atas dan tidak bisa diterbitkan ulang.</Note>
-      </Flex>
-    </Card>
+      )}
+    </div>
   );
 }

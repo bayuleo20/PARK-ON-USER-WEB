@@ -21,7 +21,7 @@ export function AddWallet({ first }: { first: boolean }) {
         <Button size="large" block onClick={() => setOpen("join")}>
           Pakai kode undangan
         </Button>
-        <Note>Sudah punya kartu Park-On? Hubungkan dari app Park-On dengan menempelkannya ke HP. Saldonya lalu muncul juga di sini.</Note>
+        <Note center>Punya kartu? Hubungkan dari app Park-On.</Note>
       </Flex>
       <Modal open={open === "vehicle"} title="Tambah kendaraan" footer={null} destroyOnHidden onCancel={close}>
         <VehicleForm onDone={close} />

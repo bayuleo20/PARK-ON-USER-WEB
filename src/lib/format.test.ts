@@ -3,7 +3,7 @@ import { cleanCardSuffix, cleanPlate, formatPlate, rupiah } from "./format";
 
 describe("format", () => {
   it("rupiah tanpa desimal", () => {
-    expect(rupiah(50000).replace(/\s/g, " ")).toBe("Rp 50.000");
+    expect(rupiah(50000)).toBe("Rp50.000");
   });
 
   it("plat diketik bebas", () => {

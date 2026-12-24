@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Form, Modal } from "antd";
+import { Alert, App, Button, Form, Modal } from "antd";
 import { useRef } from "react";
 import { api, unwrap, type Schemas } from "@/api/client";
 import { AmountField } from "@/components/AmountField";
 import { TrialPaymentNote } from "@/components/Note";
+import { PlateView } from "@/components/PlateInput";
+import { QrisMark } from "@/components/QrisCard";
 import { QrisPayment } from "@/components/QrisPayment";
 import { formatPlate, rupiah } from "@/lib/format";
 import { needsNewPayment, requireUsableTopup, topupQris } from "@/lib/topup";
@@ -15,6 +17,7 @@ type Values = { amount: number };
 
 export function TopupModal({ open, wallet, onClose }: { open: boolean; wallet: Schemas["UserWallet"]; onClose: () => void }) {
   const [form] = Form.useForm<Values>();
+  const amount = Form.useWatch("amount", form);
   const qc = useQueryClient();
   const { message } = App.useApp();
   const pending = useRef<{ amount: number; id: string } | null>(null);
@@ -51,31 +54,22 @@ export function TopupModal({ open, wallet, onClose }: { open: boolean; wallet: S
   return (
     <Modal
       open={open}
-      title={`Isi saldo ${formatPlate(wallet.plate_no)}`}
-      okText="Bayar"
-      okButtonProps={{ size: "large" }}
-      cancelButtonProps={{ size: "large" }}
-      cancelText="Batal"
-      confirmLoading={topup.isPending}
+      title="Isi saldo"
       // Saat menunggu pembayaran, menutup jendela tidak membatalkan: QRIS yang sama tampil lagi saat dibuka.
       maskClosable={!waiting}
-      footer={waiting ? null : undefined}
+      footer={null}
+      styles={{ content: { background: "var(--page)", padding: 20 }, header: { background: "none" } }}
       onCancel={() => {
         if (!waiting) topup.reset();
         onClose();
       }}
-      onOk={() =>
-        form
-          .validateFields()
-          .then((v) => topup.mutate(v))
-          .catch(() => null)
-      }
       destroyOnHidden
     >
       {waiting ? (
         <QrisPayment
           key={waiting.payment_id}
           payment={topupQris(waiting)}
+          plate={formatPlate(wallet.plate_no)}
           onRestart={restart}
           onPaid={async () => {
             const r = await send(pending.current!);
@@ -84,13 +78,17 @@ export function TopupModal({ open, wallet, onClose }: { open: boolean; wallet: S
           }}
         />
       ) : (
-        <>
-          <Form form={form} layout="vertical" requiredMark={false} initialValues={{ amount: 50_000 }}>
-            <AmountField />
-          </Form>
-          {topup.isError && <Alert type="error" showIcon message={topup.error.message} />}
+        <Form form={form} layout="vertical" requiredMark={false} initialValues={{ amount: 50_000 }} onFinish={(v) => topup.mutate(v)}>
+          <div style={{ marginBottom: 16 }}>
+            <PlateView plate={formatPlate(wallet.plate_no)} />
+          </div>
+          <AmountField />
+          {topup.isError && <Alert type="error" showIcon message={topup.error.message} style={{ marginBottom: 16 }} />}
+          <Button type="primary" htmlType="submit" block size="large" loading={topup.isPending} iconPosition="end" icon={<QrisMark />}>
+            {amount ? `Bayar ${rupiah(amount)}` : "Bayar"}
+          </Button>
           <TrialPaymentNote />
-        </>
+        </Form>
       )}
     </Modal>
   );

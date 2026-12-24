@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Isi saldo" };
 
 export default function TopupPage() {
   return (
-    <Shell title="Isi saldo" back="/kartu">
+    <Shell title="Isi saldo" back="/">
       <TopupForm />
     </Shell>
   );

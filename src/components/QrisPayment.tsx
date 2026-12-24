@@ -1,12 +1,15 @@
 "use client";
 
-import { DownloadOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Flex, Popconfirm, QRCode, Result, Spin, Typography } from "antd";
+import { Alert, Button, Card, Flex, Popconfirm, Result, Spin, Typography } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useRef } from "react";
 import { api, unwrap } from "@/api/client";
+import { ImageActions } from "@/components/ImageActions";
 import { Note } from "@/components/Note";
+import { PlateView } from "@/components/PlateInput";
+import { QrisCard } from "@/components/QrisCard";
+import { qrisImage } from "@/lib/cardImage";
 import { rupiah } from "@/lib/format";
 import { isSandboxQris, type QrisInfo } from "@/lib/ticketOrder";
 
@@ -18,10 +21,13 @@ const POLL_MS = 4000;
  */
 export function QrisPayment({
   payment,
+  plate,
   onPaid,
   onRestart,
 }: {
   payment: QrisInfo;
+  /** Kendaraan yang dibayar, ditampilkan di atas QRIS. */
+  plate?: string;
   /** Ambil hasil akhir (karcis atau saldo). Boleh gagal; pengguna bisa mencoba lagi. */
   onPaid: () => Promise<unknown>;
   /** Batal, gagal, atau waktu habis: kembali ke form dengan pembayaran baru. */
@@ -41,7 +47,7 @@ export function QrisPayment({
   // Layar ini menggantikan form yang panjang: pastikan QR langsung terlihat di HP.
   useEffect(() => {
     // Kurung kurawal wajib: di Chrome baru scrollIntoView membalas Promise, yang akan dikira React fungsi cleanup.
-    qrBox.current?.scrollIntoView({ block: "center" });
+    qrBox.current?.scrollIntoView({ block: "nearest" });
   }, []);
 
   const finish = useMutation({ mutationFn: onPaid, retry: 2 });
@@ -52,24 +58,6 @@ export function QrisPayment({
     finished.current = true;
     finishNow();
   }, [state, finishNow]);
-
-  function download() {
-    const canvas = qrBox.current?.querySelector("canvas");
-    if (!canvas) return;
-    // Tepi putih lebar supaya terbaca saat diunggah ke aplikasi e-wallet.
-    const out = document.createElement("canvas");
-    out.width = out.height = 720;
-    const g = out.getContext("2d");
-    if (!g) return;
-    g.fillStyle = "#fff";
-    g.fillRect(0, 0, out.width, out.height);
-    g.imageSmoothingEnabled = false;
-    g.drawImage(canvas, 60, 60, 600, 600);
-    const a = document.createElement("a");
-    a.href = out.toDataURL("image/png");
-    a.download = `qris-park-on-${payment.amount}.png`;
-    a.click();
-  }
 
   if (state === "paid") {
     return (
@@ -112,57 +100,64 @@ export function QrisPayment({
 
   const sandbox = isSandboxQris(payment.qr_url);
   return (
-    <Card styles={{ body: { padding: 16 } }}>
-      <Flex vertical align="center" gap={12}>
-        <Typography.Text>Bayar dengan QRIS</Typography.Text>
-        <Typography.Title level={2} style={{ margin: 0 }}>
-          {rupiah(payment.amount)}
-        </Typography.Title>
-        <div ref={qrBox} style={{ background: "#fff", padding: 8 }}>
-          <QRCode value={payment.qr_string} size={280} errorLevel="M" type="canvas" bgColor="#fff" color="#000" bordered={false} />
-        </div>
+    <Flex vertical align="center" gap={14}>
+      {plate && <PlateView plate={plate} />}
+      <Typography.Title level={2} style={{ margin: 0 }}>
+        {rupiah(payment.amount)}
+      </Typography.Title>
+      <QrisCard value={payment.qr_string} boxRef={qrBox} />
+      <Typography.Text style={{ textAlign: "center" }}>
+        Scan dengan aplikasi bank atau e-wallet
         {payment.expires_at && (
-          <Typography.Text strong>Bayar sebelum pukul {dayjs(payment.expires_at).format("HH.mm")}</Typography.Text>
+          <>
+            {" "}
+            <strong>sebelum pukul {dayjs(payment.expires_at).format("HH.mm")}</strong>
+          </>
         )}
-        <Flex align="center" gap={8} role="status">
-          <Spin size="small" />
-          <Typography.Text type="secondary">Menunggu pembayaran…</Typography.Text>
-        </Flex>
-        {sandbox && (
-          <Alert
-            type="warning"
-            showIcon
-            style={{ width: "100%" }}
-            message="Uji coba: jangan dibayar dengan aplikasi bank atau e-wallet sungguhan"
-            description={
-              <>
-                Tempel alamat ini di simulator QRIS Midtrans:
-                <Typography.Paragraph copyable style={{ margin: "4px 0 0", wordBreak: "break-all" }}>
-                  {payment.qr_url}
-                </Typography.Paragraph>
-              </>
-            }
-          />
-        )}
-        <Button block icon={<DownloadOutlined />} onClick={download}>
-          Simpan gambar QRIS
+        .
+      </Typography.Text>
+      <div className="actions">
+        <ImageActions name={`QRIS Park-On ${payment.amount}`} draw={() => qrisImage(qrBox.current, payment.qr_string)} />
+      </div>
+      <Note center style={{ marginTop: 0 }}>
+        Bayar dari HP ini? Unduh gambarnya, lalu unggah di menu QRIS aplikasi bank atau e-wallet Anda.
+      </Note>
+      <Alert
+        type="info"
+        role="status"
+        showIcon
+        icon={<Spin size="small" />}
+        style={{ width: "100%" }}
+        message={<strong>Menunggu pembayaran…</strong>}
+        description="Setelah lunas, layar ini berubah sendiri."
+      />
+      {sandbox && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ width: "100%" }}
+          message="Uji coba: jangan dibayar dengan aplikasi bank atau e-wallet sungguhan"
+          description={
+            <>
+              Tempel alamat ini di simulator QRIS Midtrans:
+              <Typography.Paragraph copyable style={{ margin: "4px 0 0", wordBreak: "break-all" }}>
+                {payment.qr_url}
+              </Typography.Paragraph>
+            </>
+          }
+        />
+      )}
+      <Popconfirm
+        title="Batalkan pembayaran?"
+        description="Jangan batalkan jika Anda sudah membayar."
+        okText="Batalkan"
+        cancelText="Kembali"
+        onConfirm={onRestart}
+      >
+        <Button type="text" block>
+          Batalkan
         </Button>
-        <Note center style={{ marginTop: 0 }}>
-          Bayar dari HP ini? Simpan gambarnya, lalu unggah di menu QRIS aplikasi bank atau e-wallet Anda. Setelah membayar, buka
-          lagi halaman ini.
-        </Note>
-        <Popconfirm
-          title="Batalkan pembayaran?"
-          description="Jangan batalkan jika Anda sudah membayar."
-          okText="Batalkan"
-          cancelText="Kembali"
-          onConfirm={onRestart}
-        >
-          <Button type="text" block>
-            Batalkan
-          </Button>
-        </Popconfirm>
-      </Flex>
-    </Card>
+      </Popconfirm>
+    </Flex>
   );
 }

@@ -17,10 +17,6 @@ export function Note({ children, center, style }: { children: ReactNode; center?
 }
 
 /** Catatan pembayaran uji coba (dummy atau sandbox). Dihapus saat payment gateway nyata dipasang. */
-export function TrialPaymentNote({ extra }: { extra?: ReactNode }) {
-  return (
-    <Note>
-      Uji coba: pembayaran belum memakai uang sungguhan.{extra ? <> {extra}</> : null}
-    </Note>
-  );
+export function TrialPaymentNote() {
+  return <Note center>Uji coba: pembayaran belum memakai uang sungguhan.</Note>;
 }

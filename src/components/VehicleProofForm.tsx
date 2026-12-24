@@ -25,12 +25,14 @@ export function VehicleProofForm({ onFound }: { onFound: (r: Identified) => void
   return (
     <Flex vertical gap={16}>
       <Card>
-        <Typography.Paragraph style={{ marginTop: 0 }}>Pakai QR kendaraan dari app Park-On atau yang dicetak.</Typography.Paragraph>
+        <Typography.Paragraph strong style={{ marginTop: 0, fontSize: 18 }}>
+          Tunjukkan QR kendaraan Anda
+        </Typography.Paragraph>
         <QrReader disabled={check.isPending} onText={(t) => check.mutate(() => vehicleQrProof(t))} />
       </Card>
       {check.isError && <Alert type="error" showIcon message={check.error.message} />}
       <Collapse
-        style={{ background: "#fff" }}
+        style={{ background: "var(--card)" }}
         items={[
           {
             key: "card",
@@ -52,7 +54,7 @@ export function VehicleProofForm({ onFound }: { onFound: (r: Identified) => void
           },
         ]}
       />
-      <Note>Punya kartu Park-On? Di app Park-On, saldo bisa dicek dengan menempelkan kartu ke HP.</Note>
+      <Note center>Punya kartu? Di app Park-On, cukup tempelkan kartu ke HP.</Note>
     </Flex>
   );
 }

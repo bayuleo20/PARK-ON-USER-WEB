@@ -31,7 +31,7 @@ export function Account() {
     <Flex vertical gap={16}>
       <Flex justify="space-between" align="center">
         <Typography.Text type="secondary">{me.data.email}</Typography.Text>
-        <Button icon={<LogoutOutlined />} loading={leaving} onClick={logout}>
+        <Button type="text" icon={<LogoutOutlined />} loading={leaving} onClick={logout}>
           Keluar dari akun
         </Button>
       </Flex>

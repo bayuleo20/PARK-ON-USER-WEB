@@ -14,7 +14,7 @@ const rupiahFmt = new Intl.NumberFormat("id-ID", { style: "currency", currency: 
 
 /** Uang dari backend selalu rupiah integer. */
 export function rupiah(n: number): string {
-  return rupiahFmt.format(n);
+  return rupiahFmt.format(n).replace(/\s/g, "");
 }
 
 /** Plat yang diketik pengguna -> huruf besar dengan spasi tunggal. Backend tetap memvalidasi. */

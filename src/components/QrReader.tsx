@@ -70,10 +70,10 @@ export function QrReader({ onText, disabled }: { onText: (text: string) => void;
   return (
     <Flex vertical gap={12}>
       <Button type="primary" size="large" block icon={<QrcodeOutlined />} disabled={disabled} onClick={scan}>
-        Scan QR
+        Scan QR kendaraan
       </Button>
       <Button size="large" block icon={<PictureOutlined />} disabled={disabled} onClick={() => gallery.current?.click()}>
-        Unggah gambar QR
+        Pilih gambar QR
       </Button>
       <input ref={photo} type="file" accept="image/*" capture="environment" hidden aria-label="Foto QR" onChange={(e) => read(e.target)} />
       <input ref={gallery} type="file" accept="image/*" hidden aria-label="Gambar QR" onChange={(e) => read(e.target)} />
@@ -133,7 +133,7 @@ function Camera({ onText }: { onText: (text: string) => void }) {
         type="warning"
         showIcon
         message="Kamera tidak bisa dibuka"
-        description="Izinkan kamera untuk halaman ini, atau tutup lalu tekan Unggah gambar QR."
+        description="Izinkan kamera untuk halaman ini, atau tutup lalu tekan Pilih gambar QR."
       />
     );
   }
